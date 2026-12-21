@@ -205,8 +205,8 @@
 							{#if t.kind === 'pause'}
 								<span class="absolute -top-0.5 left-(--at) h-2.5 w-0.5 rounded bg-warning" style:--at="{t.at}%" title="Pause at layer {t.layer}"></span>
 							{:else}
-								<!-- A filament change, in the colour it changes to (#396); the ring keeps a light or dark colour visible on the bar. -->
-								<span class="ring-foreground/30 absolute -top-0.5 left-(--at) h-2.5 w-1 -translate-x-1/4 rounded-sm ring-1 {t.color ? '' : 'bg-muted-foreground'}" style:--at="{t.at}%" style:background-color={t.color || null} title="Filament change{t.material ? ` to ${t.material}` : ''} at layer {t.layer}"></span>
+								<!-- A filament change, in the colour it changes to (#396); .swatch's border keeps a light or dark colour visible on the bar. -->
+								<span class="swatch absolute -top-0.5 left-(--at) h-2.5 w-1 -translate-x-1/4 rounded-sm" style:--at="{t.at}%" style:--swatch={t.color || null} title="Filament change{t.material ? ` to ${t.material}` : ''} at layer {t.layer}"></span>
 							{/if}
 						{/each}
 					</div>
@@ -240,7 +240,7 @@
 								<Badge variant="outline" class="border-warning/40 text-warning h-auto max-w-full text-left whitespace-normal">{nextEventText(pl.next)}</Badge>
 							{:else if pl.next}
 								<Badge variant="outline" class="h-auto max-w-full gap-1.5 text-left whitespace-normal">
-									<span class="ring-border size-2.5 shrink-0 rounded-full ring-1 {pl.next.color ? '' : 'bg-muted-foreground'}" style:background-color={pl.next.color || null} aria-hidden="true"></span>
+									<span class="swatch size-2.5 shrink-0" style:--swatch={pl.next.color || null} aria-hidden="true"></span>
 									{nextEventText(pl.next)}
 								</Badge>
 							{/if}
