@@ -195,6 +195,8 @@ class CC2Connection(PrinterConnection):
         self._pending_meta_fut:  asyncio.Future | None = None
         self._expected_filament_g    = 0.0  # from method 1046 at print start
         self._expected_print_time_s  = 0    # from method 1046 at print start
+        # The printer has given a real time left during this print (#372).
+        self._printer_reported_remaining = False
         self._expected_total_layer   = 0    # from method 1046 at print start: the
                                             # 6000 partials carry current_layer only
         self._last_active_filament_mm = 0.0 # snapshot for cancelled prints
@@ -1260,8 +1262,18 @@ class CC2Connection(PrinterConnection):
             print_duration = 0
             remaining      = 0
 
-        # CC2 doesn't report remaining_time_sec — estimate from file's expected duration
-        if remaining == 0 and state_str == "printing" and self._expected_print_time_s > 0:
+        # Once the printer has given a real time left in this print, a later 0
+        # is its end burst (state still "printing", #372), not "not computed":
+        # the slicer's estimate would make the time left jump back up.
+        if state_str not in ("printing", "paused"):
+            self._printer_reported_remaining = False
+        elif remaining > 0:
+            self._printer_reported_remaining = True
+
+        # CC2 doesn't report remaining_time_sec — estimate from file's expected
+        # duration, until the printer reports one of its own.
+        if (remaining == 0 and state_str == "printing" and self._expected_print_time_s > 0
+                and not self._printer_reported_remaining):
             remaining = max(0, self._expected_print_time_s - print_duration)
 
         total    = print_duration + remaining
