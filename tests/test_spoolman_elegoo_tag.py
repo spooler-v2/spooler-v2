@@ -869,6 +869,32 @@ def test_spool_line_and_summary_colour_the_spool_rgb():
     assert "#123457" in spool_summary(item, build_image(item))
 
 
+@pytest.mark.parametrize("raw, expected", [
+    (None, "not set"),
+    ("null", "not set"),
+    ('""', "not set"),
+    ('"2026-12-20T10:00:00Z"', "2026-12-20T10:00:00Z"),
+    ("2026-12-20", "2026-12-20"),
+])
+def test_spool_line_lists_last_dried_at_including_unset(raw, expected):
+    item = spool_entry(12)
+    if raw is not None:
+        item["extra"]["last_dried_at"] = raw
+    line = tag_script.spool_line(item)
+    assert f"last_dried_at: {expected}" in line
+
+
+def test_interactive_menu_lists_last_dried_at_for_every_spool(monkeypatch):
+    dated = spool_entry(12)
+    dated["extra"]["last_dried_at"] = json.dumps("2026-12-20T10:00:00Z")
+    undated = spool_entry(13)
+    _, said, _, _, _, _ = _run_interactive(monkeypatch, [dated, undated], ["q"])
+    dated_line = next(line for line in said if line.strip().startswith("12  "))
+    undated_line = next(line for line in said if line.strip().startswith("13  "))
+    assert "last_dried_at: 2026-12-20T10:00:00Z" in dated_line
+    assert "last_dried_at: not set" in undated_line
+
+
 def test_colours_enabled_respects_terminal_and_environment(monkeypatch):
     class Tty:
         def isatty(self):

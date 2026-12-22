@@ -61,7 +61,8 @@ because the tag would only work on this machine.
 
 --interactive needs two Spoolman spool extra fields: has_nfc_tag (Boolean) and,
 optionally, nfc_tag_source (Choice factory/written) and nfc_tag_written_at
-(Text).  Add them under Settings -> Extra Fields -> Spools.  Writing a tag
+(Text).  Add them under Settings -> Extra Fields -> Spools.  Each spool line
+also shows its optional last_dried_at extra field, or "not set".  Writing a tag
 copies the A2 commands to the clipboard, ready for NFC Tools on a phone; it
 asks before marking the spool in Spoolman.  A spool whose filament already has
 a tagged spool is skipped: use m to move that tag to the replacement.
@@ -124,6 +125,7 @@ TAG_SOURCE_FIELD = "nfc_tag_source"
 TAG_WRITTEN_AT_FIELD = "nfc_tag_written_at"
 TAG_SOURCE_FACTORY = "factory"
 TAG_SOURCE_WRITTEN = "written"
+LAST_DRIED_FIELD = "last_dried_at"
 
 # Elegoo material codes (32-bit, big-endian).
 MATERIAL_CODES = {
@@ -773,6 +775,15 @@ def spool_tag_source(spool: dict) -> str | None:
     return str(value) if value else None
 
 
+def spool_last_dried_at(spool: dict) -> str | None:
+    """The spool's last_dried_at extra field, or None when it is not set."""
+    value = extra_value(spool, LAST_DRIED_FIELD)
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
 def filament_key(spool: dict) -> tuple | None:
     """What makes two spools the same filament; None when Spoolman gives nothing."""
     filament = spool.get("filament") or {}
@@ -816,7 +827,8 @@ def spool_line(spool: dict, *, colors: bool = False) -> str:
     ) or "(unnamed filament)"
     colour = colour_marker(spool_colour(spool), colors=colors)
     suffix = f"  {colour}" if colour else ""
-    return f"{int(spool.get('id') or 0):>4}  {descriptor}{suffix}"
+    dried = spool_last_dried_at(spool) or "not set"
+    return f"{int(spool.get('id') or 0):>4}  {descriptor}{suffix}  last_dried_at: {dried}"
 
 
 def spool_status(spool: dict, spools: list[dict]) -> str:
