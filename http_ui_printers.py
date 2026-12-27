@@ -672,6 +672,10 @@ async def _handle_api_v1_proxy(request: Request) -> Response:
     if not proxy_spoolman_enabled():
         return _json({"error": "Not found"}, 404)
     method = request.method.upper()
+    if method != "GET":
+        err = await _require(request, "filament.manage")
+        if err is not None:
+            return err
     body = None
     if method in ("POST", "PATCH"):
         body, err = await _read_proxy_body(request)
@@ -685,6 +689,10 @@ async def _handle_spoolman_proxy(request: Request) -> Response:
     if err is not None:
         return err
     method = request.method.upper()
+    if method != "GET":
+        err = await _require(request, "filament.manage")
+        if err is not None:
+            return err
     body = None
     if method in ("POST", "PATCH"):
         body, err = await _read_proxy_body(request)
