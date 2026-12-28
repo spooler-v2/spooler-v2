@@ -373,6 +373,8 @@ UNANSWERED_LIMIT = 6
 # A power cut sends no FIN, so the MQTT socket alone cannot tell us (#20); the
 # CC2 pushes status about once a second and answers a 1002 every 5 s.
 POLL_INTERVAL_S = 5
+FILE_LIST_PAGE = {"storage_media": "local", "offset": 0, "limit": 50}   # newest first
+FILE_CHECK_S = 30                  # between two looks for new files (#379)
 STATUS_SILENCE_S = 15
 # paho closes a dead socket only after two full keepalives. The 60 s default
 # therefore left a powered-off printer "connected" for ~2 min; 15 s brings the
@@ -401,6 +403,7 @@ class CC2Driver(PrinterDriver):
                               "set_fan_part", "set_fan_aux", "set_fan_chamber",
                               "move", "home", "level", "pid", "shaper",
                               "upload", "light", "layer", "canvas_records", "file_info", "read_back"})
+    settings: Any = None               # the plugin's settings, set in setup()
     tray_slots = 4
     limits = {"nozzle": {"max": 300, "assumed": True}, "bed": {"max": 100, "assumed": True},
               # Firmware refuses box_fan (error 1009) while printing
@@ -462,6 +465,17 @@ class CC2Driver(PrinterDriver):
         self._read_failed: dict[str, float] = {}
         self._read_after_print = ""        # the file name to read back once idle
         self._read_tasks: set[asyncio.Task] = set()   # strong refs to fire-and-forget read-backs
+        # Files seen in the printer's list, so a new one can be read before it is
+        # printed (#379). None: no list yet since the setting was turned on.
+        self._seen_files: set[tuple] | None = None
+        self._stored_files: list | None = None  # what storage holds of them,
+        self._files_stored_once = False         # once this driver has looked or written
+        self._next_file_check = 0.0
+        self._transferring = False              # the last status was a file transfer
+        self._new_files: dict[str, None] = {}   # new, not read yet, in order
+        self._new_files_task: asyncio.Task | None = None
+        self._read_new_files = False
+        self._read_new_files_max = 0            # bytes
         self.start_error = ""              # why the last start was refused/failed, for the UI
 
     def _plog(self, msg: str) -> None:
@@ -706,6 +720,9 @@ class CC2Driver(PrinterDriver):
                 if tick % 2 == 0:
                     await self._send(2005)  # canvas channel info
                 tick += 1
+                if time.monotonic() >= self._next_file_check:
+                    self._next_file_check = time.monotonic() + FILE_CHECK_S
+                    await self.check_new_files()
 
     async def _handle_mqtt_message(self, message) -> None:
         topic = str(message.topic)
@@ -758,7 +775,10 @@ class CC2Driver(PrinterDriver):
             self._unanswered = 0
             inner  = payload.get("result")
 
-            if self._awaiting_file_list and isinstance(inner, dict) and "file_list" in inner:
+            if isinstance(inner, dict) and "file_list" in inner:
+                await self._note_files(inner.get("file_list") or [])
+                if not self._awaiting_file_list:   # our own check, nobody to show it to
+                    return
                 self._awaiting_file_list = False
                 raw_list = inner.get("file_list") or []
                 if raw_list:
@@ -911,7 +931,7 @@ class CC2Driver(PrinterDriver):
             await self.host.file_list([], error=msg)
             return False
         self._awaiting_file_list = True
-        ok = await self._send(1044, {"storage_media": "local", "offset": 0, "limit": 50})
+        ok = await self._send(1044, FILE_LIST_PAGE)
         if not ok:
             self._awaiting_file_list = False
             await self.host.file_list([], error="Failed to send file list request.")
@@ -1311,6 +1331,95 @@ class CC2Driver(PrinterDriver):
         log.info(f"[Printer {self.name}] Read {filename} back from the printer; its pauses and layer times are known now")
         return True
 
+    async def check_new_files(self) -> None:
+        """Ask an idle printer for its file list; the answer goes to _note_files.
+        The CC2 does not announce a file the slicer sent it (#379)."""
+        try:
+            on, max_mb = await asyncio.to_thread(lambda: (
+                self.settings.get("read_new_files"), self.settings.get("read_new_files_max_mb")))
+        except Exception as e:   # must not stop the status poller that calls this
+            self._plog(f"Could not read the CC2 plugin's settings: {e!r}")
+            return
+        self._read_new_files = bool(on)
+        self._read_new_files_max = int(max_mb) * 1024 * 1024
+        if not on:
+            # Turned on again later, the files there by then are not new.
+            self._seen_files = None
+            self._new_files.clear()
+            await self._store_files(None)
+        elif self._idle():
+            if self._seen_files is None:
+                self._seen_files = await self._load_files()
+            await self._send(1044, FILE_LIST_PAGE)
+
+    async def _load_files(self) -> set[tuple] | None:
+        """The files seen before Spooler restarted, or None."""
+        stored = await asyncio.to_thread(self.host.storage.get, "seen_files")
+        if not isinstance(stored, list):
+            return None
+        self._stored_files, self._files_stored_once = stored, True
+        return {tuple(f) for f in stored if isinstance(f, list) and len(f) == 3
+                and all(isinstance(v, (str, int, float, type(None))) for v in f)}
+
+    async def _store_files(self, files: list | None) -> None:
+        if files == self._stored_files and self._files_stored_once:
+            return
+        try:
+            if files is None:
+                await asyncio.to_thread(self.host.storage.delete, "seen_files")
+            else:
+                await asyncio.to_thread(self.host.storage.set, "seen_files", files)
+            self._stored_files, self._files_stored_once = files, True
+        except (OSError, ValueError) as e:   # only a restart needs it
+            self._plog(f"Could not store the printer's file list: {e!r}")
+
+    async def _note_files(self, entries: list) -> None:
+        """Compare the printer's file list with the last one and read what is new."""
+        if not self._read_new_files:
+            return
+        files = [(f["filename"], f.get("size"), f.get("create_time")) for f in entries
+                 if isinstance(f, dict) and isinstance(f.get("filename"), str) and f.get("type") != "dir"
+                 and all(isinstance(f.get(k), (str, int, float, type(None))) for k in ("size", "create_time"))]
+        listed = files
+        seen, self._seen_files = self._seen_files, set(files)
+        if seen is None:
+            await self._store_files([list(f) for f in listed])
+            return
+        if len(entries) >= FILE_LIST_PAGE["limit"]:
+            # Only the first page is asked for. When a file is deleted an older
+            # one moves up into it, below the files already seen: not new.
+            last_seen = max((i for i, f in enumerate(files) if f in seen), default=0)
+            files = files[:last_seen]
+        for file in files:
+            name, size, _created = file
+            if file in seen:
+                continue
+            if isinstance(size, (int, float)) and size > self._read_new_files_max:
+                log.info(f"[Printer {self.name}] {name} is over the size limit for reading new files")
+                continue
+            self._new_files[name] = None
+        # A file still to be read is left out, so it is new again after a restart.
+        await self._store_files([list(f) for f in listed if f[0] not in self._new_files])
+        if self._new_files and self._new_files_task is None:
+            self._new_files_task = task = asyncio.get_running_loop().create_task(self._read_new())
+            self._read_tasks.add(task)
+            task.add_done_callback(self._new_files_done)
+
+    def _new_files_done(self, task: asyncio.Task) -> None:
+        self._read_tasks.discard(task)
+        self._new_files_task = None
+
+    async def _read_new(self) -> None:
+        # One at a time, and only while the printer is idle: it refuses a start
+        # while it sends a file. What is left waits for the next check.
+        for name in list(self._new_files):
+            if not self._idle():
+                return
+            read = await self.learn_file(name)
+            if not read and not self._idle() and name not in self._read_failed:
+                return   # it became busy before the read began
+            self._new_files.pop(name, None)
+
     def _token(self) -> str:
         return self.access_code or "123456"   # the SDK's default when no code is set
 
@@ -1478,6 +1587,10 @@ class CC2Driver(PrinterDriver):
             self._current_filename = filename_from_ps
         sub_status     = ms.get("sub_status", 0)
         self._read_back_when_idle(state_str)
+        # A finished transfer may be a new file: look at the next poll.
+        if self._transferring and self._idle():
+            self._next_file_check = 0.0
+        self._transferring = ms.get("status") == 11
 
         # external_device.camera -- verified against Elegoo's elegoo-link SDK
         # (externalDeviceStatus.cameraConnected) as the printer's own signal
@@ -1733,4 +1846,5 @@ class CC2Driver(PrinterDriver):
 
 
 def setup(core):
+    CC2Driver.settings = core.settings
     core.drivers.register(CC2Driver)
