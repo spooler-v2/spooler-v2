@@ -431,6 +431,26 @@ def test_cleanup_old_backups_keeps_newest_by_mtime():
     assert remaining == {"daily-3.zip", "daily-4.zip"}
 
 
+def _backup_aged(name: str, age_days: float) -> None:
+    backup.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    p = backup.BACKUP_DIR / name
+    p.write_text("x")
+    then = time.time() - age_days * 86400
+    os.utime(p, (then, then))
+
+
+def test_cleanup_keeps_the_newest_pre_upgrade_backup_past_the_limit():
+    """It is the way back to the version before, so a week of daily backups must
+    not push it out. An older one still goes, and it takes no daily's place."""
+    _backup_aged("pre-upgrade-old.zip", 40)
+    _backup_aged("pre-upgrade-new.zip", 30)
+    for day in range(4):
+        _backup_aged(f"daily-{day}.zip", day)
+    backup.cleanup_old_backups(keep=3)
+    remaining = {p.name for p in backup.BACKUP_DIR.glob("*.zip")}
+    assert remaining == {"pre-upgrade-new.zip", "daily-0.zip", "daily-1.zip", "daily-2.zip"}
+
+
 def test_make_automatic_backup_creates_a_file():
     _write("printers.json", [])
     path = backup.make_automatic_backup("daily")

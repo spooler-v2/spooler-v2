@@ -712,7 +712,12 @@ def cleanup_old_backups(keep: int) -> None:
     # so sorting by name would group by kind instead of true chronological
     # order and could delete a recent backup while keeping an older one.
     files = sorted(BACKUP_DIR.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
+    # The newest pre-upgrade backup is the way back to the version before; daily
+    # backups would otherwise push it out about a week after the upgrade.
+    way_back = next((p for p in files if p.name.startswith("pre-upgrade-")), None)
     for p in files[keep:]:
+        if p == way_back:
+            continue
         try:
             p.unlink()
         except OSError:
