@@ -1,22 +1,22 @@
-// The permission each settings page's own API demands (http_handler.py answers 403 without it).
-// The overview tiles and the page guard both read this, so they cannot disagree.
-const NEEDS: Record<string, string> = {
-	'/settings/users': 'users.manage',
-	'/settings/api': 'apitokens.manage',
-	'/settings/backup': 'backup.manage',
-	'/settings/integrations': 'settings.manage',
-	'/settings/plugins': 'settings.manage',
-	'/settings/forensics': 'maintenance',
-	'/settings/storage': 'maintenance'
-};
+// The permission and feature each settings page's own API demands (httpd/ answers 403 without them).
+// The sidebar, the overview list and the page guard all read the section definition, so they cannot disagree.
+import { SETTINGS_ITEMS, isSettingsPathActive } from './settings-sections';
 
-export function settingsNeeds(pathname: string): string | null {
-	const path = pathname.replace(/\/+$/, '');
-	for (const [page, perm] of Object.entries(NEEDS)) if (path === page || path.startsWith(page + '/')) return perm;
-	return null;
+function itemFor(pathname: string) {
+	return SETTINGS_ITEMS.find((item) => isSettingsPathActive(pathname, item.path));
 }
 
-export function canOpenSettings(pathname: string, perms: string[]): boolean {
+export function settingsNeeds(pathname: string): string | null {
+	return itemFor(pathname)?.permission ?? null;
+}
+
+export function settingsFeature(pathname: string): string | null {
+	return itemFor(pathname)?.feature ?? null;
+}
+
+export function canOpenSettings(pathname: string, perms: string[], featureOn?: (key: string) => boolean): boolean {
 	const need = settingsNeeds(pathname);
-	return need === null || perms.includes(need);
+	if (need !== null && !perms.includes(need)) return false;
+	const feature = settingsFeature(pathname);
+	return feature === null || !featureOn || featureOn(feature);
 }

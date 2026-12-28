@@ -3,8 +3,9 @@ import { PASSWORD, dress, signIn, watch } from './helpers';
 
 const PAGES = [
 	'/', '/queue', '/requests', '/spools', '/stats', '/service', '/me', '/settings',
-	'/settings/api', '/settings/backup', '/settings/buttons', '/settings/features', '/settings/integrations',
-	'/settings/notifications', '/settings/password', '/settings/printers', '/settings/users'
+	'/settings/account', '/settings/api', '/settings/appearance', '/settings/backup', '/settings/buttons',
+	'/settings/features', '/settings/integrations', '/settings/notifications', '/settings/password',
+	'/settings/printers', '/settings/users'
 ];
 
 for (const user of ['boss', 'emma']) {
@@ -101,6 +102,27 @@ test('a user without the permission gets "no access" on admin pages and does not
 	await page.goto('/settings');
 	await expect(page.getByText('Users and roles')).toHaveCount(0);
 	await expect(page.getByText('API access')).toHaveCount(0);
+});
+
+test('Settings is a split view on wide screens and a stacked list on phones', async ({ page }) => {
+	await page.setViewportSize({ width: 1400, height: 900 });
+	await signIn(page, 'boss');
+	await page.goto('/settings/notifications');
+	const nav = page.getByRole('navigation', { name: 'Settings sections' }).filter({ visible: true });
+	await expect(nav).toBeVisible();
+	await expect(nav.getByRole('link', { name: 'Notifications' })).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByRole('link', { name: 'Back to Settings' })).toBeHidden();
+
+	await page.setViewportSize({ width: 360, height: 800 });
+	await expect(nav).toBeHidden();
+	await expect(page.getByRole('link', { name: 'Back to Settings' })).toBeVisible();
+
+	await page.goto('/settings');
+	const list = page.getByRole('navigation', { name: 'Settings sections' }).filter({ visible: true });
+	await expect(list).toBeVisible();
+	await list.getByRole('link', { name: 'Appearance' }).click();
+	await expect(page).toHaveURL(/\/settings\/appearance$/);
+	await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
 });
 
 test("a request someone makes shows up in the Inbox count on the Printers page", async ({ page, browser }) => {
