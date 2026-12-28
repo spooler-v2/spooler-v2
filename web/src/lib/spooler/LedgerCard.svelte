@@ -17,7 +17,6 @@
 	const unsent = $derived(shown.filter((e) => ['pending', 'sending', 'failed'].includes(e.status)));
 	const checks = $derived(shown.filter((e) => e.check).length);
 	const grams = (e: LedgerItem) => (e.grams ?? 0).toFixed(1);
-	const canManage = $derived(live.perms.includes('filament.manage'));
 	const spoolText = (e: LedgerItem) => {
 		if (e.spool_id == null) return 'unknown spool';
 		const s = live.spools.find((x) => x.id === e.spool_id);
@@ -48,9 +47,7 @@
 			{#if e.note}<span class="text-muted-foreground text-xs">{e.note}</span>{/if}
 		</div>
 		<div class="flex gap-1.5">
-			{#if !canManage}
-				<!-- the server refuses these without filament.manage -->
-			{:else if e.status === 'pending' || e.status === 'failed'}
+			{#if e.status === 'pending' || e.status === 'failed'}
 				<Button size="sm" variant="secondary" onclick={() => act(e, 'retry')}>Try again now</Button>
 				<Button size="sm" variant="outline" onclick={() => act(e, 'discard')}>Discard</Button>
 			{:else if e.status === 'discarded'}
