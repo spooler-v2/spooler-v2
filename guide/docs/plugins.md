@@ -755,7 +755,7 @@ def setup(core):
 
 The bundled channels are `spooler.notify.ntfy`, `spooler.notify.telegram`
 (notification send plus the read-only Telegram command bot),
-`spooler.notify.discord` and `spooler.notify.webhook`. Existing shared/per-user
+`spooler.notify.discord`, `spooler.notify.mattermost` and `spooler.notify.webhook`. Existing shared/per-user
 channel settings and feature flags are migrated once into these plugins on
 upgrade; an install that was not using a channel keeps its plugin disabled.
 

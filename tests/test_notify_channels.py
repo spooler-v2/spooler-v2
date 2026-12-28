@@ -353,7 +353,7 @@ async def test_bundled_channel_plugins_are_discovered_disabled_without_code_runn
     h = host_mod.PluginHost()
     assert await h.load_all() == []
     entries = {e["key"]: e for e in h.channel_catalog()}
-    assert set(entries) == {"ntfy", "telegram", "discord", "webhook"}
+    assert set(entries) == {"ntfy", "telegram", "discord", "mattermost", "webhook"}
     for entry in entries.values():
         assert entry["source"] == "bundled"
         assert entry["enabled"] is False and entry["state"] == "disabled"
@@ -628,6 +628,37 @@ def test_discord_provider_json_multipart_and_errors(http_capture):
         discord.send(_cn(), {"webhook": ""})
 
 
+def test_mattermost_provider_posts_text_and_errors(http_capture):
+    base, cap = http_capture
+    mattermost = _provider("mattermost")
+    hook = f"{base}/hooks/abc"
+    mattermost.send(_cn(title="T", body="B"), {"webhook": hook})
+    c = cap.seen[0]
+    assert c["method"] == "POST" and c["path"] == "/hooks/abc"
+    assert c["headers"]["content-type"] == "application/json"
+    assert json.loads(c["body"]) == {"text": "**T**\nB"}
+    # Incoming webhooks take no files: a picture is left out, the text still goes.
+    mattermost.send(_cn(title="T", body="", image=b"\xff\xd8x\xff\xd9"), {"webhook": hook})
+    assert json.loads(cap.seen[1]["body"]) == {"text": "**T**"}
+    # A Mattermost under a subpath keeps its prefix.
+    mattermost.send(_cn(), {"webhook": f"{base}/chat/hooks/abc"})
+    assert cap.seen[2]["path"] == "/chat/hooks/abc"
+    cap.status = 404
+    with pytest.raises(ChannelError, match="HTTP 404") as e:
+        mattermost.send(_cn(), {"webhook": hook})
+    assert "abc" not in str(e.value)
+    sent = len(cap.seen)
+    with pytest.raises(ChannelError, match="http"):
+        mattermost.send(_cn(), {"webhook": "ftp://x/hooks/abc"})
+    with pytest.raises(ChannelError, match="/hooks/"):
+        mattermost.send(_cn(), {"webhook": f"{base}/team/channels/prints"})
+    with pytest.raises(ChannelError, match="No Mattermost webhook"):
+        mattermost.send(_cn(), {"webhook": ""})
+    assert len(cap.seen) == sent
+    spec = manifest_mod.load(host_mod.bundled_plugins_dir() / "spooler.notify.mattermost").channel
+    assert spec is not None and spec.supports_image is False
+
+
 def test_webhook_provider_posts_the_shared_contract_and_errors(http_capture):
     base, cap = http_capture
     webhook = _provider("webhook")
@@ -687,7 +718,7 @@ def test_telegram_provider_never_leaks_the_token_in_errors(monkeypatch):
     assert "SECRETTOKEN" not in str(e.value)
 
 
-@pytest.mark.parametrize("name", ["ntfy", "telegram", "discord", "webhook"])
+@pytest.mark.parametrize("name", ["ntfy", "telegram", "discord", "mattermost", "webhook"])
 def test_provider_requests_identify_as_spooler_and_keep_explicit_user_agent(
         name, monkeypatch):
     module = _provider(name)
