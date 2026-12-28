@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Printer, Spool } from './models';
-import { ago, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, type LastPrintEntry } from './view';
+import { ago, badgeText, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, type LastPrintEntry } from './view';
 
 // A printer as Spooler's to_dict() sends it, with only what a test changes given.
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -94,6 +94,21 @@ describe('the power button', () => {
 		expect(powerButtonHint('on', 'cooling', true, 8, false)).toBe('on · switching off after the cooldown');
 		expect(powerButtonHint('on', 'switching_off', true, 8, false)).toBe('on · switching off now');
 		expect(powerButtonHint('on', null, true, 5, true)).toBe('on · stop the print before switching the power off');
+	});
+});
+
+describe('the status badge', () => {
+	it('shows a printer-reported filament change instead of printing or paused', () => {
+		expect(badgeText(printer({ state: 'printing', phase: 'Filament change' }))).toBe('Filament change');
+		expect(badgeText(printer({ state: 'printing', phase: 'Loading filament' }))).toBe('Filament change');
+		expect(badgeText(printer({ state: 'paused', phase: 'Filament change' }))).toBe('Filament change');
+		expect(badgeText(printer({ state: 'paused', phase: 'Unloading filament' }))).toBe('Filament change');
+	});
+
+	it('keeps other phases and the precise preparing label', () => {
+		expect(badgeText(printer({ state: 'printing', phase: 'Heating nozzle' }))).toBe('Heating nozzle');
+		expect(badgeText(printer({ state: 'preparing', phase: 'Loading filament' }))).toBe('Loading filament');
+		expect(badgeText(printer({ state: 'printing', phase: null }))).toBe('Printing');
 	});
 });
 
@@ -201,12 +216,12 @@ describe('filament and speed', () => {
 	it('shows used against planned when the slicer planned it', () => {
 		expect(filament(printer({ filament_g: 10.64, filament_planned_g: 25.6 }))).toBe('10.6 / 25.6 g');
 		expect(filament(printer({ filament_g: 3 }))).toBe('~3.0 g');
-		expect(filament(printer({ filament_g: 10.64, filament_planned_g: 25.6, filament_mm: 3560 }))).toBe('3.56 m · 10.6 / 25.6 g');
+		expect(filament(printer({ filament_g: 10.64, filament_planned_g: 25.6, filament_mm: 3560 }))).toBe('3.56 m, 10.6 / 25.6 g');
 		expect(filament(printer())).toBeNull();
 	});
 
 	it('marks an estimate, for a printer that reports no extrusion counter', () => {
-		expect(filament(printer({ filament_g: 14.94, filament_planned_g: 122.8, filament_mm: 4950, filament_estimated: true }))).toBe('~4.95 m · ~14.9 / 122.8 g');
+		expect(filament(printer({ filament_g: 14.94, filament_planned_g: 122.8, filament_mm: 4950, filament_estimated: true }))).toBe('~4.95 m, ~14.9 / 122.8 g');
 	});
 
 	it('reads the speed where each printer type reports it, and null when unknown', () => {
@@ -551,11 +566,11 @@ describe('fileEvents', () => {
 
 describe('nextEventText', () => {
 	const at = '14:05';
-	it('says a pause as the card always has', () => {
-		expect(nextEventText({ kind: 'pause', layer: 27, eta: 600, at, z: '5.2', color: '', material: '' })).toBe('Pause at layer 27 · ~10m, around 14:05 · z 5.2');
+	it('says a pause as a short fact', () => {
+		expect(nextEventText({ kind: 'pause', layer: 27, eta: 600, at, z: '5.2', color: '', material: '' })).toBe('Pause at layer 27 (~10m)');
 	});
 	it('says what a filament change changes to', () => {
-		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: 30, at, z: '2.6', color: '#C12E1F', material: 'PLA' })).toBe('Filament change to PLA at layer 13 · any moment · z 2.6');
+		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: 30, at, z: '2.6', color: '#C12E1F', material: 'PLA' })).toBe('Filament change to PLA at layer 13 (any moment)');
 	});
 	it('leaves out what it does not know', () => {
 		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: null, at: null, z: null, color: '', material: '' })).toBe('Filament change at layer 13');
