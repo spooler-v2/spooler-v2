@@ -128,7 +128,8 @@ async def test_a_file_sent_straight_to_the_printer_is_read_before_it_is_printed(
     task = asyncio.create_task(p.connect())
     try:
         await _until(lambda: p.driver._seen_files is not None)
-        mock.files.insert(0, MockFile("fresh.gcode", size=11_600, layers=3, filament_mm=100))
+        mock.files.append(MockFile("fresh.gcode", size=11_600, layers=3, filament_mm=100,
+                                   created=1_766_000_100))
         await _until(lambda: read)
     finally:
         task.cancel()
@@ -138,7 +139,8 @@ async def test_a_file_sent_straight_to_the_printer_is_read_before_it_is_printed(
 
 
 async def test_the_list_is_checked_at_once_after_a_file_transfer(cc2_plugin, monkeypatch):
-    """Stock firmware reports a transfer (status 11) for an upload too: do not wait 30 s then (#379)."""
+    """Do not wait 30 s when a transfer (status 11) ends (#379). That an upload shows it is
+    read from the stock 02.01.01.13 and 02.02.00.03 program code, not seen on a printer."""
     cc2_mod = cc2_plugin.plugins[CC2_PLUGIN_ID].module
     read = []
 
@@ -154,7 +156,8 @@ async def test_the_list_is_checked_at_once_after_a_file_transfer(cc2_plugin, mon
     task = asyncio.create_task(p.connect())
     try:
         await _until(lambda: p.driver._seen_files is not None)
-        mock.files.insert(0, MockFile("fresh.gcode", size=11_600, layers=3, filament_mm=100))
+        mock.files.append(MockFile("fresh.gcode", size=11_600, layers=3, filament_mm=100,
+                                   created=1_766_000_100))
         await asyncio.sleep(0.3)
         assert read == []
         mock.state["machine_status"].update(status=11, sub_status=3000)
