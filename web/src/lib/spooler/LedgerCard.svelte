@@ -47,18 +47,18 @@
 			{#if e.check}<span class="text-warning text-xs">{e.check}</span>{/if}
 			{#if e.note}<span class="text-muted-foreground text-xs">{e.note}</span>{/if}
 		</div>
-		<div class="flex gap-1.5">
-			{#if !canManage}
-				<!-- the server refuses these without filament.manage -->
-			{:else if e.status === 'pending' || e.status === 'failed'}
-				<Button size="sm" variant="secondary" onclick={() => act(e, 'retry')}>Try again now</Button>
-				<Button size="sm" variant="outline" onclick={() => act(e, 'discard')}>Discard</Button>
-			{:else if e.status === 'discarded'}
-				<Button size="sm" variant="secondary" onclick={() => act(e, 'discard')}>Dismiss</Button>
-			{:else if e.check}
-				<Button size="sm" variant="secondary" onclick={() => act(e, 'discard')}>Done in Spoolman</Button>
-			{/if}
-		</div>
+		{#if canManage}
+			<div class="flex gap-1.5">
+				{#if e.status === 'pending' || e.status === 'failed'}
+					<Button size="sm" variant="secondary" onclick={() => act(e, 'retry')}>Try again now</Button>
+					<Button size="sm" variant="outline" onclick={() => act(e, 'discard')}>Discard</Button>
+				{:else if e.status === 'discarded'}
+					<Button size="sm" variant="secondary" onclick={() => act(e, 'discard')}>Dismiss</Button>
+				{:else if e.check}
+					<Button size="sm" variant="secondary" onclick={() => act(e, 'discard')}>Done in Spoolman</Button>
+				{/if}
+			</div>
+		{/if}
 	</div>
 {/snippet}
 

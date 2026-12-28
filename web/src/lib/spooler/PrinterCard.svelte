@@ -294,7 +294,7 @@
 								<button
 									class="hover:bg-muted/70 flex min-w-0 flex-col items-center justify-center gap-1 rounded-sm border p-1.5 text-center disabled:pointer-events-none {s.active ? 'border-primary' : s.ask || (s.unlinked && spoolman) ? 'border-warning/40' : 'border-transparent'} {s.ask || (s.unlinked && spoolman) ? 'bg-warning/15' : ''} {s.empty ? 'opacity-50' : ''}"
 									disabled={!canPickSpool}
-									title={s.ask ? `Which spool is in slot ${s.n}? Pick it` : s.unlinked && spoolman ? `Slot ${s.n} is loaded, but no spool is linked: its filament isn't tracked` : `Link a spool to slot ${s.n}`}
+									title={!canPickSpool ? undefined : s.ask ? `Which spool is in slot ${s.n}? Pick it` : s.unlinked && spoolman ? `Slot ${s.n} is loaded, but no spool is linked: its filament isn't tracked` : `Link a spool to slot ${s.n}`}
 									onclick={() => openPicker(s.n - 1)}
 								>
 									<Reel pct={s.empty ? 0 : s.grams != null ? s.pct : null} color={s.color} label={String(s.n)} size={reelSize} />
@@ -304,7 +304,7 @@
 							{/each}
 						</div>
 					{:else if single}
-						<button class="border-primary hover:bg-muted/70 flex w-full items-center gap-2.5 rounded-sm border p-2 text-left disabled:pointer-events-none" disabled={!canPickSpool} title="Change the spool" onclick={() => openPicker(null)}>
+						<button class="border-primary hover:bg-muted/70 flex w-full items-center gap-2.5 rounded-sm border p-2 text-left disabled:pointer-events-none" disabled={!canPickSpool} title={canPickSpool ? 'Change the spool' : undefined} onclick={() => openPicker(null)}>
 							<Reel pct={single.pct} color={single.color} label="1" size={reelSize} />
 							<div class="min-w-0 text-xs leading-tight">
 								<div class="font-semibold break-words">
