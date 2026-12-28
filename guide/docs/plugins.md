@@ -684,8 +684,8 @@ fallback_shared = true
   configured when every required user field has a value after user override,
   `fallback_shared` and defaults.
 - `key` is unique across declared channel plugins; a duplicate refuses both
-  copies. The legacy keys `webpush`, `ntfy`, `telegram`, `discord`, `webhook`
-  and `mqtt` and the `spooler.` prefix are reserved for core/bundled channel
+  copies. The keys `webpush`, `ntfy`, `telegram`, `discord`, `mattermost`,
+  `webhook` and `mqtt` and the `spooler.` prefix are reserved for core/bundled channel
   plugins. A user-installed channel plugin's key must be namespaced (for
   example `org.example.chat`).
 - Metadata (key, label, help, fields, capabilities, enabled/state) is read from

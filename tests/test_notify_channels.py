@@ -325,6 +325,19 @@ async def test_channel_keys_are_reserved_and_namespaced_for_user_plugins(tmp_pat
     assert h.catalog_entry("spooler.notify.ntfy")["channel"]["key"] == "ntfy"
 
 
+async def test_a_user_plugin_cannot_take_the_mattermost_key_from_the_bundled_one(tmp_path):
+    user, bundled = _host_roots(tmp_path)
+    _write_channel_plugin(bundled, "spooler.notify.mattermost", "mattermost", CHANNEL_FIELDS)
+    _write_channel_plugin(user, "org.example.taken", "mattermost", CHANNEL_FIELDS)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    assert await h.load_all() == []
+    errors = [e for _, e in h.errors]
+    assert any("reserved for bundled" in e for e in errors), errors
+    assert not any("duplicate channel key" in e for e in errors), errors
+    assert h.catalog_entry("spooler.notify.mattermost")["channel"]["key"] == "mattermost"
+
+
 async def test_duplicate_channel_keys_across_sources_refuse_both(tmp_path):
     user, bundled = _host_roots(tmp_path)
     _write_channel_plugin(bundled, "spooler.notify.chat", "org.example.chat", CHANNEL_FIELDS)
@@ -652,6 +665,8 @@ def test_mattermost_provider_posts_text_and_errors(http_capture):
         mattermost.send(_cn(), {"webhook": "ftp://x/hooks/abc"})
     with pytest.raises(ChannelError, match="/hooks/"):
         mattermost.send(_cn(), {"webhook": f"{base}/team/channels/prints"})
+    with pytest.raises(ChannelError, match="/hooks/"):
+        mattermost.send(_cn(), {"webhook": f"{base}/hooks/"})
     with pytest.raises(ChannelError, match="No Mattermost webhook"):
         mattermost.send(_cn(), {"webhook": ""})
     assert len(cap.seen) == sent

@@ -35,8 +35,8 @@ def _check_hook(value: str) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ChannelError("The Mattermost webhook address must be a full http(s):// address.")
     # The address of the channel's own page is easy to copy by mistake.
-    if "/hooks/" not in parsed.path:
-        raise ChannelError("That is not a Mattermost incoming webhook: its address contains /hooks/.")
+    if not parsed.path.partition("/hooks/")[2].strip("/"):
+        raise ChannelError("That is not a Mattermost incoming webhook: its address ends in /hooks/ and a key.")
     return value
 
 
