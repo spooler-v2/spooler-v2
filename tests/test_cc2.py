@@ -1527,7 +1527,7 @@ async def test_odd_entries_in_the_file_list_are_skipped(printer, storage, fetche
     assert [f[2] for f in fetches] == ["plate.gcode"]
 
 
-@pytest.mark.parametrize("size", [None, "?", "11600", -1, float("nan")])
+@pytest.mark.parametrize("size", [None, "?", "11600", -1, float("nan"), True])
 async def test_a_new_file_without_a_usable_size_is_left_alone(printer, storage, fetches, turn_on, size):
     """The size limit can't be checked for it."""
     turn_on()
@@ -1543,7 +1543,7 @@ def _file_list_reply(file_list) -> _FakeMessage:
         "id": 1, "method": 1044, "result": {"error_code": 0, "file_list": file_list}})
 
 
-@pytest.mark.parametrize("odd", [{"filename": "x.gcode"}, "x.gcode", 7])
+@pytest.mark.parametrize("odd", [{"filename": "x.gcode"}, "x.gcode", 7, {}, "", 0, False])
 async def test_an_answer_that_is_not_a_list_does_not_make_the_old_files_new(
         printer, storage, fetches, turn_on, odd):
     turn_on()
@@ -1555,7 +1555,9 @@ async def test_an_answer_that_is_not_a_list_does_not_make_the_old_files_new(
 
 
 @pytest.mark.parametrize("odd, shown", [
-    ({"filename": "x.gcode"}, [([], "The printer sent a file list Spooler could not read.")]),
+    *((odd, [([], "The printer sent a file list Spooler could not read.")])
+      for odd in ({"filename": "x.gcode"}, "x.gcode", 7, {}, "", 0, False)),
+    (None, [([], None)]),
     (["x.gcode", {"filename": "plate.gcode"}], [(["plate.gcode"], None)]),
 ])
 async def test_a_browser_gets_an_answer_to_an_odd_file_list(printer, monkeypatch, odd, shown):

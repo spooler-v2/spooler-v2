@@ -789,7 +789,7 @@ class CC2Driver(PrinterDriver):
 
             if isinstance(inner, dict) and "file_list" in inner:
                 self._file_list_asked = None
-                raw_list = inner["file_list"] or []
+                raw_list = [] if inner["file_list"] is None else inner["file_list"]
                 readable = isinstance(raw_list, list)
                 if readable:
                     await self._note_files(raw_list)
@@ -1467,7 +1467,8 @@ class CC2Driver(PrinterDriver):
             name, size, _created = file
             if file in seen:
                 continue
-            if not isinstance(size, (int, float)) or not 0 <= size <= self._read_new_files_max:
+            if (not isinstance(size, (int, float)) or isinstance(size, bool)
+                    or not 0 <= size <= self._read_new_files_max):
                 log.info(f"[Printer {self.name}] {name} is not read before its print: its size "
                          f"({size!r}) is over the limit or unknown")
                 continue
