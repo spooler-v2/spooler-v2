@@ -11,10 +11,13 @@ This is a bundled driver plugin: it imports only the standard library, the
 """
 
 import asyncio
+import http.client
 import json
 import logging
 import re
+import socket
 import time
+import urllib.parse
 from typing import Any
 
 from spooler_plugin import (
@@ -34,6 +37,41 @@ except ImportError:     # websockets < 13 legacy layout
     from websockets.client import connect as ws_connect  # type: ignore[attr-defined, no-redef]
 
 PRINTER_PORT = 3030
+DISCOVERY_PORT = 3000
+
+
+def _discover_udp(timeout: float = 3.0) -> list[dict]:
+    """Send the CC1 UDP discovery broadcast and collect the printer replies."""
+    found: list[dict] = []
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(timeout)
+        sock.bind(("", 0))
+        sock.sendto(b"M99999", ("<broadcast>", DISCOVERY_PORT))
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                data, addr = sock.recvfrom(4096)
+                try:
+                    info = json.loads(data.decode("utf-8"))
+                except Exception:
+                    continue
+                if isinstance(info, dict):
+                    info["_ip"] = addr[0]
+                    found.append(info)
+            except TimeoutError:
+                break
+    except Exception as e:
+        log.warning(f"[CC1 Discovery] Error: {e}")
+    finally:
+        if sock:
+            try:
+                sock.close()
+            except Exception:
+                pass
+    return found
 
 # What a busy CC1 is doing, from Elegoo's SDK enums. 20 = leveling was seen on a
 # real CC1 (2026-10-07: PrintInfo.Status 20 with nozzle 140 and bed 60 already at
@@ -173,6 +211,8 @@ def _phase_for(status: dict, pi: dict) -> str:
 class CC1Driver(PrinterDriver):
     type = "cc1"
     label = "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
+    manufacturer = "Elegoo"
+    model = "Centauri Carbon (CC1)"
     # PrintInfo.Status 20 was seen on a real CC1 while it levelled (2026-10-07, with
     # nozzle 140 and bed 60 already at target; see _PHASE_BY_PRINT_STATUS). Elegoo's
     # SDK also names 15 and 19 levelling; unverified on a printer, so not counted (#325).
@@ -187,7 +227,8 @@ class CC1Driver(PrinterDriver):
                               "fan_part", "fan_aux", "fan_chamber",
                               "set_temp_nozzle", "set_temp_bed",
                               "set_fan_part", "set_fan_aux", "set_fan_chamber",
-                              "move", "home", "home_axes", "upload", "light", "layer"})
+                              "move", "home", "home_axes", "upload", "light", "layer",
+                              "print_options", "thumbnail"})
     tray_slots = 4
     limits = {"nozzle": {"max": 300, "assumed": True}, "bed": {"max": 100, "assumed": True}}
     silence_timeout_s = STATUS_SILENCE_S
@@ -495,6 +536,53 @@ class CC1Driver(PrinterDriver):
 
     async def request_file_list(self) -> bool:
         return await self._send(CMD_LIST_FILES, {"Url": "/", "IsDir": True})
+
+    @classmethod
+    async def discover(cls, known_ips: set[str] | None = None) -> list[dict]:
+        """CC1 printers answer the SDCP UDP broadcast on port 3000 with
+        {"Id": ..., "Data": {"Name": ..., "MainboardID": ..., ...}}
+        (recorded on a real CC1, firmware V1.4.49, 2026-12-28)."""
+        known = {str(ip) for ip in (known_ips or ()) if ip}
+        found = await asyncio.to_thread(_discover_udp)
+        out: list[dict] = []
+        for dev in found:
+            data = dev.get("Data")
+            info = data if isinstance(data, dict) else {}
+            ip = str(dev.get("_ip") or info.get("MainboardIP") or "").strip()
+            if not ip or ip in known:
+                continue
+            name = info.get("Name") or info.get("MachineName") or f"CC1 ({ip})"
+            item: dict[str, Any] = {"ip": ip, "name": str(name)}
+            did = info.get("MainboardID")
+            if did:
+                item["id"] = str(did)
+            out.append(item)
+        return out
+
+    async def fetch_thumbnail_data(self, filename: str) -> tuple[bytes, str] | None:
+        """The CC1 web UI serves /thumbnail/<name> on port 80."""
+        loop = asyncio.get_running_loop()
+
+        def _fetch():
+            conn = None
+            try:
+                path = f"/thumbnail/{urllib.parse.quote(filename)}"
+                conn = http.client.HTTPConnection(self.ip, 80, timeout=5)
+                conn.request("GET", path, headers={})
+                resp = conn.getresponse()
+                log.debug(f"[thumb] {filename!r} → {resp.status}")
+                if resp.status == 200:
+                    return resp.read(2 * 1024 * 1024), resp.getheader("Content-Type", "image/png")
+            except Exception as e:
+                log.warning(f"[thumb] exception for {filename!r}: {e}")
+            finally:
+                if conn:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+            return None
+        return await loop.run_in_executor(None, _fetch)
 
     async def delete_files(self, names: list[str]) -> bool:
         return await self._send(CMD_DELETE_FILES, {"FileList": names})

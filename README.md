@@ -23,7 +23,7 @@ Experimental support for **Prusa (PrusaLink)** and **Klipper (Moonraker)** print
 - **Straight from the slicer** – OrcaSlicer, Elegoo Slicer, PrusaSlicer, and Cura through its OctoPrint plugin, can send files directly into the queue
 - **Filament that adds up** – Canvas slots and single spools linked to [Spoolman](https://github.com/Donkie/Spoolman), with the grams each print used deducted from the right spool, and a warning when the loaded filament doesn't match the job
 - **History and statistics** – every print with the picture taken when it ended, success rate, print time and filament per day, printer and material, CSV export
-- **Notifications** – browser push, ntfy, Telegram, Discord or a webhook, optionally with a camera picture
+- **Notifications** – browser push, ntfy, Telegram, Discord, Mattermost or a webhook, optionally with a camera picture
 - **Service logbook** – what you did to each printer, and a reminder when the next service is due
 - **Several users** – roles that decide what each person may do and which printers they see, and a Me page with their own prints and milestones
 - **Fits your setup** – MQTT with Home Assistant discovery, an external API, webhook buttons, spaghetti detection with your own Obico detector, backup and restore
@@ -90,7 +90,7 @@ Open **`http://<server-ip>:8080`** in your browser. On first visit you will be p
 ### Keeping track
 
 - **[Stats & history](#stats--history)** – statistics per period and printer, every print with its end picture and a reference number, CSV export
-- **[Notifications](#notifications)** – browser push, ntfy, Telegram, Discord or a webhook for started, complete, paused, failed, filament runout, offline, hot nozzle, low spool and more, each user with their own choice; Telegram can also answer `/status`
+- **[Notifications](#notifications)** – browser push, ntfy, Telegram, Discord, Mattermost or a webhook for started, complete, paused, failed, filament runout, offline, hot nozzle, low spool and more, each user with their own choice; Telegram can also answer `/status`
 - **Service logbook** – what you did to each printer (lubrication, nozzle, belt …) and a reminder after a set number of print hours or days; each printer's past errors and a reference list of error codes
 - **[Spaghetti detection](guide/docs/camera.md#spaghetti-detection)** (optional) – watches running prints through the camera with an [Obico](https://github.com/TheSpaghettiDetective/obico-server) detector you run yourself
 - **[Picture collection](#picture-collection)** (optional) – saves camera pictures during prints, with labels, for your own failure-detection data
@@ -247,7 +247,7 @@ Settings → **Backup** lets you download a zip of what Spooler keeps, and resto
 - **Include plugin secrets** is on by default: the backup then carries `instance.key` beside the encrypted plugin secrets, so a restore on another machine still decrypts them. Unchecked, the key stays out; after restoring, every plugin secret must be entered again. Treat a backup with the key like the secrets themselves.
 - Restoring overwrites current data with the backup's contents. A safety copy of whatever was there before is taken automatically first, in case you need to undo it.
 - Spooler **restarts immediately** after a successful restore to apply it everywhere — your browser will reconnect on its own after a few seconds.
-- Automatic backups are taken daily and before version upgrades, kept in `DATA_DIR/backups/` (last 7 by default — see `.env.example` for `SPOOLER_AUTO_BACKUP_DAILY` / `SPOOLER_BACKUP_KEEP`), and listed in the same Settings page for download.
+- Automatic backups are taken daily and before version upgrades, kept in `DATA_DIR/backups/` (last 7 by default, plus, even when they are older, the newest pre-upgrade one and the newest pre-upgrade one from a release — see `.env.example` for `SPOOLER_AUTO_BACKUP_DAILY` / `SPOOLER_BACKUP_KEEP`), and listed in the same Settings page for download.
 
 ### Downgrading to 2.x
 
@@ -320,13 +320,14 @@ A camera picture is saved with each finished, cancelled or failed print (about 5
 
 ## Notifications
 
-Settings → **Notifications**. Browser push and MQTT are built in; ntfy, Telegram, Discord and webhook ship as bundled channel plugins and stay disabled until you enable them under Settings → **Plugins** (an upgrade enables only those already in use). Under **Shared channels** fill in the enabled channels; each has a **Send test** button:
+Settings → **Notifications**. Browser push and MQTT are built in; ntfy, Telegram, Discord, Mattermost and webhook ship as bundled channel plugins and stay disabled until you enable them under Settings → **Plugins** (an upgrade enables only those already in use). Under **Shared channels** fill in the enabled channels; each has a **Send test** button:
 
 - **Browser push** – on this device, also when the app is closed
 - **MQTT** – publishes each notification as JSON on `spooler/notification` through the MQTT integration
 - **ntfy** – ntfy.sh or your own server (topic, optional access token)
 - **Telegram** – your own bot (bot token and chat ID, optionally a topic number for groups with topics)
 - **Discord** – a channel webhook
+- **Mattermost** – an incoming webhook, text only
 - **Webhook** – every notification as JSON (`POST`) to an address you choose
 
 Then choose which events to be told about; started, paused, error, filament runout and complete can include a camera picture. The same event is sent at most once per printer every 10 minutes (finished and failed prints always are). Channel settings and tokens are stored encrypted in each channel plugin's data folder and never shown again in the UI.
@@ -472,7 +473,7 @@ CC2 support would not have been possible without these projects:
 - [centauri-sentinel](https://github.com/LegalMarc/centauri-sentinel) by LegalMarc (MIT) — MQTT client details, topic structure, partial-status deep-merge, MJPEG grabber
 - [elegoo-homeassistant](https://github.com/danielcherubini/elegoo-homeassistant) by danielcherubini (MIT) — CC2 MQTT transport, access-code config, sub_status constants and method 1046 file metadata
 - [elegoo-link](https://github.com/ELEGOO-3D/elegoo-link) by ELEGOO-3D (Apache-2.0) — CC2 MQTT method reference (method 1045 thumbnail, method 1046 file detail)
-- [CentauriCarbon](https://github.com/elegooofficial/CentauriCarbon) by Elegoo (official, GPL-3.0) — CC1 firmware source; the error codes the printer shows on its screen (the English wording of those messages in `printers/error_codes.py` is taken from the firmware's `translation.csv`)
+- [CentauriCarbon](https://github.com/elegooofficial/CentauriCarbon) by Elegoo (official, GPL-3.0) — CC1 firmware source; the error codes the printer shows on its screen (the English wording of those messages in the bundled CC1 driver plugin's error table is taken from the firmware's `translation.csv`)
 - [sdcp-centauri-carbon](https://github.com/WalkerFrederick/sdcp-centauri-carbon) by WalkerFrederick — SDCP v3.0 protocol documentation (CC1)
 - [pycentauri](https://github.com/tholterhus/pycentauri) by tholterhus — notes on Centauri Carbon firmware behaviour (connection slots, quirks)
 - centauri-carbon-dashboard (open source) — CC1 print speed control reference (SDCP Cmd 403 / PrintSpeedPct)

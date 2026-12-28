@@ -92,7 +92,7 @@ def _asgi(method, path, *, monkeypatch, body=None, raw=None, cookie=None):
         headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
 
     async def go():
-        import transport
+        from httpd import transport
         app = transport.create_app()
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
@@ -511,7 +511,7 @@ def test_assign_ready_jobs_prefers_material_match(tmp_path, monkeypatch):
     assert assigned["assigned_printer_id"] == "p2"
 
 
-def test_assign_ready_jobs_rejects_a_clearly_wrong_printer_model(tmp_path):
+def test_assign_ready_jobs_rejects_a_clearly_wrong_printer_model(tmp_path, cc1_plugin, cc2_plugin):
     state.printers["p1"] = FakePrinter("p1", printer_type="cc1")
     job_queue.add_job(_gcode(tmp_path, printer_model="centauri carbon 2"), "a.gcode", {})
     job_queue.assign_ready_jobs()
@@ -876,7 +876,7 @@ def test_confirm_plate_cleared_starts_with_the_dialog_choices(tmp_path):
 
 
 def test_confirm_route_passes_the_dialog_choices(monkeypatch):
-    import http_common
+    from httpd import common as http_common
     cookie = _admin_cookie(monkeypatch)
     kwargs_seen = {}
 
@@ -902,7 +902,7 @@ def test_confirm_route_answers_503_before_the_ws_loop_exists(monkeypatch):
     """Startup: the asyncio loop is not adopted yet. Handing None to
     run_coroutine_threadsafe used to fall through to the generic handler and
     answer 500; say "Server not ready" and start nothing instead."""
-    import http_common
+    from httpd import common as http_common
     cookie = _admin_cookie(monkeypatch)
     started = []
 
@@ -986,7 +986,7 @@ def test_updating_a_job_that_left_the_queue_is_refused(tmp_path):
     assert job_queue.list_jobs()[0]["status"] == "cancelled"
 
 
-def test_a_model_mismatch_on_confirm_refuses_the_send(tmp_path):
+def test_a_model_mismatch_on_confirm_refuses_the_send(tmp_path, cc1_plugin, cc2_plugin):
     """Defense in depth: the model is checked at assignment, but a printer
     type can change between assignment and the confirm press (UI edit)."""
     import state
@@ -1082,11 +1082,33 @@ def test_the_spool_material_resolves_through_the_spoolman_index(monkeypatch):
     assert job_queue._spool_material(FakePrinter("p1", tray_spool=5)) == "PLA"
 
 
-def test_model_matching_benefit_of_the_doubt_and_mismatches():
+def test_model_matching_benefit_of_the_doubt_and_mismatches(monkeypatch):
+    monkeypatch.setattr(job_queue, "_model_hints", lambda: {
+        "cc1": ("centauri carbon",), "cc2": ("centauri carbon 2",),
+        "prusa": ("prusa",), "moonraker": ("klipper", "voron", "ratrig"),
+    })
     assert job_queue._model_matches(None, "cc1") is True            # nothing to compare
     assert job_queue._model_matches("super slicer output", "cc2") is True   # unknown model: can't tell
     assert job_queue._model_matches("centauri carbon", "cc1") is True
     assert job_queue._model_matches("centauri carbon", "cc2") is False  # the prefix trap: longest hint wins
+
+
+def test_model_hints_come_from_registered_driver_metadata(cc1_plugin, cc2_plugin):
+    hints = job_queue._model_hints()
+    assert hints["cc1"] == ("centauri carbon",)
+    assert hints["cc2"] == ("centauri carbon 2",)
+
+
+def test_model_hints_include_disabled_bundled_drivers(cc1_plugin, monkeypatch):
+    """Only CC1 is enabled; the disabled CC2 manifest still prevents a CC2
+    file from matching the shorter CC1 hint."""
+    import plugins.host as plugin_host
+    monkeypatch.setattr(plugin_host, "host", cc1_plugin)
+    hints = job_queue._model_hints()
+    assert hints["cc1"] == ("centauri carbon",)
+    assert hints["cc2"] == ("centauri carbon 2",)
+    assert job_queue._model_matches("Elegoo Centauri Carbon 2", "cc1") is False
+    assert job_queue.family_of_model("Elegoo Centauri Carbon 2") == "cc2"
 
 
 def test_job_matching_filters_by_printer_id_and_type():
@@ -1252,7 +1274,7 @@ def test_print_labels_reads_the_jobs_copy_in_print_field_names():
     assert job_queue.print_labels({"result": "complete"}) == {}
 
 
-def test_the_list_says_which_free_printer_a_waiting_job_can_start_on(tmp_path):
+def test_the_list_says_which_free_printer_a_waiting_job_can_start_on(tmp_path, cc1_plugin, cc2_plugin):
     state.printers["p1"] = FakePrinter("p1", printer_type="cc1", state_="complete")
     state.printers["p2"] = FakePrinter("p2", printer_type="cc2")
     job_queue.add_job(_gcode(tmp_path, "a.gcode"), "a.gcode", {"printer_id": "p1"})
@@ -1269,7 +1291,7 @@ def test_the_list_says_which_free_printer_a_waiting_job_can_start_on(tmp_path):
 
 
 def test_confirm_route_returns_a_plugin_block_as_400(monkeypatch):
-    import http_common
+    from httpd import common as http_common
     cookie = _admin_cookie(monkeypatch)
 
     async def confirm(*args, **kwargs):
@@ -1649,7 +1671,7 @@ def test_scheduled_plan_ignores_quiet_hours(tmp_path, monkeypatch):
 
 
 def test_confirm_route_passes_and_validates_override_quiet_hours(monkeypatch):
-    import http_common
+    from httpd import common as http_common
     cookie = _admin_cookie(monkeypatch)
     kwargs_seen = {}
 

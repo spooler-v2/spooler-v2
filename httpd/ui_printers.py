@@ -8,7 +8,6 @@ bodies, the legacy /api/printers payload and the Spoolman proxies.
 from __future__ import annotations
 
 import asyncio
-import http.client
 import logging
 import urllib.error
 import urllib.parse
@@ -31,13 +30,13 @@ import config
 import control
 import diagnostics
 import features
-import http_common
+from httpd import common as http_common
 import idle_guard
 import persistence
 import state
 import uploads
 import users
-from http_ui_reports import FILAMENT_MANAGE
+from httpd.ui_reports import FILAMENT_MANAGE
 from spoolman import get_spoolman_url, spoolman_auth_header
 
 log = logging.getLogger(__name__)
@@ -225,6 +224,8 @@ async def _handle_printer_types(request: Request) -> Response:
                 "builtin": bool(d.builtin),
                 "plugin": d.plugin,
                 "model_hints": list(d.metadata.model_hints),
+                "manufacturer": d.metadata.manufacturer,
+                "model": d.metadata.model,
                 "enabled": True,
                 "source": source,
             })
@@ -247,6 +248,8 @@ async def _handle_printer_types(request: Request) -> Response:
                 "builtin": False,
                 "plugin": entry["id"],
                 "model_hints": list(driver.get("model_hints") or ()),
+                "manufacturer": driver.get("manufacturer"),
+                "model": driver.get("model"),
                 "enabled": bool(entry["enabled"]),
                 "source": entry["source"],
             })
@@ -442,29 +445,6 @@ async def _handle_snapshot(request: Request, entry_id: str) -> Response:
     })
 
 
-def _fetch_thumbnail(printer, bare_name: str) -> tuple[bytes, str] | None:
-    conn = None
-    try:
-        path = f"/thumbnail/{urllib.parse.quote(bare_name)}"
-        conn = http.client.HTTPConnection(printer.ip, 80, timeout=5)
-        conn.request("GET", path, headers={})
-        resp = conn.getresponse()
-        log.debug(f"[thumb] {bare_name!r} → {resp.status}")
-        if resp.status == 200:
-            data = resp.read(2 * 1024 * 1024)
-            ct = resp.getheader("Content-Type", "image/png")
-            return data, ct
-    except Exception as e:
-        log.warning(f"[thumb] exception for {bare_name!r}: {e}")
-    finally:
-        if conn:
-            try:
-                conn.close()
-            except Exception:
-                pass
-    return None
-
-
 async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
     err = _check_auth(request)
     if err is not None:
@@ -484,9 +464,11 @@ async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
     p = state.printers.get(printer_id)
     if not p:
         return _json({"error": "Printer not found"}, 404)
-    if p.printer_type == "cc2":
-        return _json({"error": "Thumbnail unavailable"}, 404)
-    result = await asyncio.to_thread(_fetch_thumbnail, p, bare_name)
+    try:
+        result = await p.fetch_thumbnail_data(bare_name)
+    except Exception as e:
+        log.warning(f"[thumb] exception for {bare_name!r}: {e}")
+        result = None
     if result is None:
         return _json({"error": "Thumbnail unavailable"}, 404)
     data, ct = result

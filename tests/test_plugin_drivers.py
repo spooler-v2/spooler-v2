@@ -291,7 +291,7 @@ def test_driver_manifest_is_parsed_and_validated(tmp_path):
 
 def _http_call(method, path, cookie=None):
     import httpx
-    import transport
+    from httpd import transport
     headers = {"Content-Length": "0"}
     if cookie:
         headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
@@ -327,10 +327,14 @@ def test_printer_types_api_lists_bundled_and_plugin_drivers(plugins_root, monkey
         assert cc1["access_code_required"] is False and cc1["builtin"] is False
         assert cc1["plugin"] == "spooler.printer.elegoo.cc1"
         assert cc1["enabled"] is False and cc1["source"] == "bundled"
+        assert cc1["manufacturer"] == "Elegoo"
+        assert cc1["model"] == "Centauri Carbon (CC1)"
         cc2 = by_type["cc2"]
         assert cc2["builtin"] is False and cc2["enabled"] is False
         assert cc2["plugin"] == "spooler.printer.elegoo.cc2"
         assert cc2["source"] == "bundled"
+        assert cc2["manufacturer"] == "Elegoo"
+        assert cc2["model"] == "Centauri Carbon 2 (CC2)"
         assert cc2["access_code_label"] == "MQTT password"
         assert cc2["access_code_required"] is True
         assert cc2["access_code_hint"] == "12345"
@@ -484,6 +488,8 @@ def test_printer_types_api_requires_the_view_permission(monkeypatch):
     ({"firmware_notes": []}, "firmware_notes"),
     ({"error_codes": {}}, "error_codes"),
     ({"label": 3}, "label"),
+    ({"manufacturer": 3}, "manufacturer"),
+    ({"model": []}, "model"),
     ({"access_code_required": "yes"}, "true or false"),
     ({"retry_backoff": "yes"}, "true or false"),
 ])
@@ -515,6 +521,12 @@ def test_driver_metadata_checks_capabilities_and_label_default():
     class FixedRetry:
         retry_backoff = False
     assert registry.metadata_from_factory(FixedRetry, ["layer"]).retry_backoff is False
+
+    class Device:
+        manufacturer = "Elegoo"
+        model = "Model X"
+    meta = registry.metadata_from_factory(Device, ["layer"])
+    assert meta.manufacturer == "Elegoo" and meta.model == "Model X"
 
 
 @pytest.mark.asyncio
@@ -549,7 +561,7 @@ async def test_startup_wiring_loads_plugins_then_printers_and_wires_the_bus(plug
     saved_printers([printer_entry()])
     h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
     monkeypatch.setattr(host_mod, "host", h)
-    import http_common
+    from httpd import common as http_common
     monkeypatch.setattr(state, "remember_loop", lambda: None)
     monkeypatch.setattr(http_common, "set_ws_loop", lambda loop: None)
     state.reset_subscriptions()
@@ -675,7 +687,7 @@ async def test_a_failing_driver_factory_is_reported_per_printer_and_does_not_sto
 
 @pytest.mark.asyncio
 async def test_update_printer_does_not_restart_a_suspended_driver(plugins_root, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import runtime
     make_driver_plugin(plugins_root)
     saved_printers([printer_entry()])
@@ -719,7 +731,7 @@ async def test_update_printer_does_not_restart_a_suspended_driver(plugins_root, 
 @pytest.mark.asyncio
 async def test_removing_a_printer_while_its_driver_is_suspended_stays_removed(
         plugins_root, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import runtime
     make_driver_plugin(plugins_root)
     saved_printers([printer_entry()])

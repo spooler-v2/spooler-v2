@@ -31,7 +31,7 @@ def _asgi(method, path, cookie=None, raw=b""):
         headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
 
     async def go():
-        import transport
+        from httpd import transport
         app = transport.create_app()
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
@@ -79,7 +79,7 @@ def test_no_cookie_is_unauthorized():
 def test_auth_status_reports_role_and_permissions(people):
     import asyncio
     import httpx
-    import transport
+    from httpd import transport
     async def go():
         app = transport.create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
@@ -781,37 +781,23 @@ def test_history_pictures_need_visibility_of_the_prints_printer(two_printers):
     assert hidden == 404 and b"theirs" not in hidden_body
 
 
-def test_the_thumbnail_of_a_hidden_printer_is_not_fetched(two_printers, monkeypatch):
-    import http_ui_printers
+def test_the_thumbnail_of_a_hidden_printer_is_not_fetched(two_printers):
     import state
 
-    class _Connection:
-        def request(self, *args, **kwargs):
-            pass
+    called = []
 
-        def getresponse(self):
-            class _Response:
-                status = 200
-
-                def read(self, *args):
-                    return b"png"
-
-                def getheader(self, *args):
-                    return "image/png"
-
-            return _Response()
-
-        def close(self):
-            pass
+    async def fetch(name):
+        called.append(name)
+        return b"png", "image/png"
 
     p2 = state.printers["p2"]
     p2.printer_type, p2.ip = "cc1", "192.0.2.20"
-    monkeypatch.setattr(http_ui_printers.http.client, "HTTPConnection", lambda *a, **k: _Connection())
+    p2.fetch_thumbnail_data = fetch
     worker = _restricted_user()
 
     status, _, _ = _raw_call("GET", "/api/thumbnail/p2/x.gcode", worker)
 
-    assert status == 404
+    assert status == 404 and called == []
 
 
 def test_per_user_printer_override_in_api(two_printers):

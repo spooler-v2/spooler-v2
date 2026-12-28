@@ -16,7 +16,7 @@ import pytest
 import auth
 import persistence
 import state
-import transport
+from httpd import transport
 import users
 from plugins import catalog as catalog_mod
 from plugins import host as host_mod
@@ -162,6 +162,8 @@ async def test_bundled_driver_is_listed_from_manifest_only_without_running_code(
         "access_code_required": True,
         "access_code_hint": "Manifest hint",
         "model_hints": ["manifest-m1"],
+        "manufacturer": None,
+        "model": None,
     }
     user_entry = h.catalog_entry("user-plugin")
     assert user_entry["source"] == "user" and user_entry["enabled"] is True
@@ -192,6 +194,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     dirs = sorted(p.name for p in bundled.iterdir() if p.is_dir())
     assert dirs == [
         "spooler.notify.discord",
+        "spooler.notify.mattermost",
         "spooler.notify.ntfy",
         "spooler.notify.telegram",
         "spooler.notify.webhook",
@@ -208,14 +211,17 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     assert cc1.driver.type == "cc1"
     assert cc1.driver.capabilities == (
         "fan_aux", "fan_chamber", "fan_part", "home", "home_axes", "layer",
-        "light", "move", "set_fan_aux", "set_fan_chamber", "set_fan_part",
-        "set_temp_bed", "set_temp_nozzle", "temp_bed", "temp_chamber",
-        "temp_nozzle", "upload")
+        "light", "move", "print_options", "set_fan_aux", "set_fan_chamber",
+        "set_fan_part", "set_temp_bed", "set_temp_nozzle", "temp_bed",
+        "temp_chamber", "temp_nozzle", "thumbnail", "upload")
     assert cc1.driver.label == "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
     assert cc1.driver.access_code_label is None
     assert cc1.driver.access_code_required is False
     assert cc1.driver.access_code_hint is None
     assert cc1.driver.model_hints == ("centauri carbon",)
+    assert cc1.driver.manufacturer == "Elegoo"
+    assert cc1.driver.model == "Centauri Carbon (CC1)"
+    assert cc1.driver.discovery is True
     cc2 = manifest_mod.load(bundled / "spooler.printer.elegoo.cc2")
     assert cc2.id == "spooler.printer.elegoo.cc2"
     assert cc2.name == "CC2"
@@ -225,14 +231,17 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     assert cc2.driver.capabilities == (
         "canvas_records", "fan_aux", "fan_chamber", "fan_part",
         "file_info", "home", "layer", "level", "light", "move", "pid",
-        "read_back", "set_fan_aux", "set_fan_chamber", "set_fan_part",
-        "set_temp_bed", "set_temp_nozzle", "shaper", "temp_bed",
-        "temp_chamber", "temp_nozzle", "upload")
+        "print_options", "read_back", "set_fan_aux", "set_fan_chamber",
+        "set_fan_part", "set_temp_bed", "set_temp_nozzle", "shaper",
+        "temp_bed", "temp_chamber", "temp_nozzle", "upload")
     assert cc2.driver.label == "CC2 – Centauri Carbon 2 (MQTT)"
     assert cc2.driver.access_code_label == "MQTT password"
     assert cc2.driver.access_code_required is True
     assert cc2.driver.access_code_hint == "12345"
     assert cc2.driver.model_hints == ("centauri carbon 2",)
+    assert cc2.driver.manufacturer == "Elegoo"
+    assert cc2.driver.model == "Centauri Carbon 2 (CC2)"
+    assert cc2.driver.discovery is True
     prusa = manifest_mod.load(bundled / "spooler.printer.prusa.prusalink")
     assert prusa.id == "spooler.printer.prusa.prusalink"
     assert prusa.driver is not None and prusa.driver.type == "prusa"
@@ -251,6 +260,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     for key, plugin_id in (("ntfy", "spooler.notify.ntfy"),
                            ("telegram", "spooler.notify.telegram"),
                            ("discord", "spooler.notify.discord"),
+                           ("mattermost", "spooler.notify.mattermost"),
                            ("webhook", "spooler.notify.webhook")):
         cm = manifest_mod.load(bundled / plugin_id)
         assert cm.channel is not None and cm.channel.key == key
@@ -442,7 +452,8 @@ async def test_upgrade_auto_enables_only_bundled_cc1_for_saved_cc1_printer(tmp_p
             "fan_part", "fan_aux", "fan_chamber",
             "set_temp_nozzle", "set_temp_bed",
             "set_fan_part", "set_fan_aux", "set_fan_chamber",
-            "move", "home", "home_axes", "upload", "light", "layer"})
+            "move", "home", "home_axes", "upload", "light", "layer",
+            "print_options", "thumbnail"})
         assert descriptor.firmware_tested == ("V0.4.0-o", "V1.4.49")
         assert [c["code"] for c in descriptor.error_codes] == [
             101, 102, 103, 104, 302, 303, 304, 401, 402, 502, 701, 702, 703]
@@ -462,6 +473,30 @@ async def test_upgrade_auto_enables_only_bundled_cc1_for_saved_cc1_printer(tmp_p
         assert p.to_dict()["state"] == "printing"
         state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
         assert json.loads(state_file.read_text())["overrides"] == {plugin_id: True}
+    finally:
+        await h.discard(plugin_id)
+
+
+async def test_upgrade_auto_enables_cc1_for_a_legacy_printer_without_a_type(tmp_path):
+    import shutil
+
+    from printers import registry
+
+    plugin_id = "spooler.printer.elegoo.cc1"
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    legacy = _saved_printer(ptype="cc1")
+    del legacy["printer_type"]
+    persistence.PRINTERS_FILE.write_text(json.dumps([legacy]))
+
+    h = make_host(user, bundled)
+    try:
+        assert await h.load_all() == [plugin_id]
+        assert registry.get("cc1") is not None
+        assert h.catalog_entry(plugin_id)["enabled"] is True
+        assert persistence.load_printers()[0]["printer_type"] == "cc1"
     finally:
         await h.discard(plugin_id)
 
@@ -510,9 +545,9 @@ async def test_upgrade_auto_enables_only_bundled_cc2_for_saved_cc2_printer(tmp_p
         assert descriptor.capabilities == frozenset({
             "canvas_records", "fan_aux", "fan_chamber", "fan_part",
             "file_info", "home", "layer", "level", "light", "move", "pid",
-            "read_back", "set_fan_aux", "set_fan_chamber", "set_fan_part",
-            "set_temp_bed", "set_temp_nozzle", "shaper", "temp_bed",
-            "temp_chamber", "temp_nozzle", "upload"})
+            "print_options", "read_back", "set_fan_aux", "set_fan_chamber",
+            "set_fan_part", "set_temp_bed", "set_temp_nozzle", "shaper",
+            "temp_bed", "temp_chamber", "temp_nozzle", "upload"})
         assert descriptor.firmware_tested == (
             "02.01.00.00", "02.01.01.07", "02.01.01.13", "02.02.00.03")
         assert 704 in [c["code"] for c in descriptor.error_codes]
@@ -969,6 +1004,7 @@ async def test_printer_types_api_lists_disabled_driver_manifests_and_factory_met
     assert disabled["access_code_required"] is True
     assert disabled["access_code_hint"] == "Manifest hint"
     assert disabled["model_hints"] == ["manifest-m1"]
+    assert disabled["manufacturer"] is None and disabled["model"] is None
     assert disabled["builtin"] is False and disabled["plugin"] == "bundled-driver"
     assert disabled["enabled"] is False and disabled["source"] == "bundled"
     assert set(by_type) == {"example"}
@@ -1208,7 +1244,7 @@ class _WS:
 
 async def _add_printer(ws, printer_type, ip="192.0.2.5", name="Shop printer",
                        access_code="secret"):
-    import ws_handler
+    from httpd import ws_handler
     await ws_handler.handle_browser_message(ws, json.dumps({
         "action": "add_printer", "ip": ip, "name": name,
         "printer_type": printer_type, "access_code": access_code}))
@@ -1225,7 +1261,7 @@ async def _cleanup_printers():
 
 async def test_add_printer_enables_the_chosen_disabled_driver_plugin(
         tmp_path, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import registry
 
     bundled, user = make_roots(tmp_path)
@@ -1269,7 +1305,7 @@ async def test_add_printer_enables_the_chosen_disabled_driver_plugin(
 async def test_add_printer_enables_the_bundled_prusalink_plugin(tmp_path, monkeypatch):
     import shutil
 
-    import ws_handler
+    from httpd import ws_handler
     from printers import registry
 
     bundled = tmp_path / "bundled"
@@ -1327,7 +1363,7 @@ async def test_add_printer_enables_the_bundled_prusalink_plugin(tmp_path, monkey
 
 async def test_add_printer_enable_failure_leaves_no_printer_saved(
         tmp_path, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import registry
 
     bundled, user = make_roots(tmp_path)
@@ -1355,7 +1391,7 @@ async def test_add_printer_enable_failure_leaves_no_printer_saved(
 
 async def test_add_printer_keeps_existing_manual_type_behavior(
         tmp_path, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import registry
 
     import shutil

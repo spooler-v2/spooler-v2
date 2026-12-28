@@ -9,7 +9,7 @@ import auth
 import state
 import tray_links
 import users
-import ws_handler
+from httpd import ws_handler
 from printers import make_printer
 
 
@@ -69,6 +69,11 @@ async def test_viewer_cannot_remove_or_rename_printer(setup):
     assert (await _do("gran", action="remove_printer")).denied()
     assert (await _do("gran", action="update_printer", name="Hacked")).denied()
     assert "a" in state.printers and state.printers["a"].name == "A"
+
+
+async def test_viewer_cannot_scan_the_network(setup):
+    assert (await _do("gran", action="discover")).denied()
+    assert (await _do("kid", action="discover")).denied()
 
 
 async def test_viewer_cannot_start_print_or_link_trays(setup):

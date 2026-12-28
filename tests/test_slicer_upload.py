@@ -10,7 +10,7 @@ import features
 import job_queue
 import slicer_upload
 import state
-import transport
+from httpd import transport
 
 GCODE = b"; printer_model = Elegoo Centauri Carbon\n; filament_type = PETG\nG28\n" + b"G1 X1\n" * 5000
 
@@ -89,7 +89,7 @@ def test_the_slicers_test_button_sees_octoprint():
     assert status == 200 and data["text"].startswith("OctoPrint")
 
 
-def test_upload_goes_to_the_inbox_with_project_and_printer_type():
+def test_upload_goes_to_the_inbox_with_project_and_printer_type(cc1_plugin):
     body, ctype = _multipart({"path": "", "print": "false"}, "Garmin/stand.gcode", GCODE)
     status, data = call("POST", "/octoprint/api/files/local", _key(), body, ctype)
     assert status == 201 and data["done"] is True and data["files"]["local"]["name"] == "stand.gcode"

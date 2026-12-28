@@ -28,7 +28,7 @@ import service
 import spoolman
 import state
 import store
-import transport
+from httpd import transport
 from plugins import catalog as plugin_catalog
 
 
@@ -269,6 +269,7 @@ def logs_to_stdout():
 CHANNEL_PLUGIN_IDS = (
     "spooler.notify.ntfy", "spooler.notify.telegram",
     "spooler.notify.discord", "spooler.notify.webhook",
+    "spooler.notify.mattermost",
 )
 
 
