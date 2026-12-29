@@ -376,7 +376,7 @@ Each print gets its own folder with its pictures, a `pictures.jsonl` (progress a
 
 ## New version notice
 
-Off by default (Settings → **Optional modules** → *New version notice*). When on, Spooler asks GitHub once a day whether a newer release exists and shows a small notice in the footer, with a *Skip* button. Only a plain request is made; nothing about you or your printers is sent, and nothing updates itself.
+Off by default (Settings → **Server** → *New version notice*). When on, Spooler asks GitHub once a day whether a newer release exists and shows a small notice in the footer, with a *Skip* button. Only a plain request is made; nothing about you or your printers is sent, and nothing updates itself.
 
 ## External API
 
