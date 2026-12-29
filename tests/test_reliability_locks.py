@@ -104,6 +104,30 @@ def test_msvcrt_fallback_locks_and_waits_while_busy(tmp_path, monkeypatch):
     assert fake.locked == set()
 
 
+def test_new_instance_lock_matches_data_dir_owner_when_run_as_root(tmp_path, monkeypatch):
+    st = tmp_path.stat()
+    chowned = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chown", lambda p, uid, gid: chowned.append((Path(p), uid, gid)))
+    try:
+        assert persistence.try_acquire_instance_lock() is True
+        assert (persistence.instance_lock_path(), st.st_uid, st.st_gid) in chowned
+    finally:
+        persistence.release_instance_lock()
+
+
+def test_existing_instance_lock_owner_is_left_alone_when_run_as_root(tmp_path, monkeypatch):
+    persistence.instance_lock_path().write_text("")
+    chowned = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chown", lambda p, uid, gid: chowned.append((Path(p), uid, gid)))
+    try:
+        assert persistence.try_acquire_instance_lock() is True
+        assert chowned == []
+    finally:
+        persistence.release_instance_lock()
+
+
 def test_only_one_process_can_hold_the_instance_lock(tmp_path):
     locked, release = tmp_path / "locked", tmp_path / "release"
     child = _spawn(

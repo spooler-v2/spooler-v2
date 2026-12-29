@@ -89,7 +89,7 @@ docker compose run --rm spooler python3 server.py --reset-admin admin
 docker compose start spooler
 ```
 
-Without Docker, run `venv/bin/python server.py --reset-admin admin` from the Spooler folder. It asks for the new password twice. If the username is an existing admin, its password is replaced; if it does not exist yet, a new admin account is created. It refuses to run while Spooler is running, and refuses to promote an existing non-admin account. Access to the data folder is the proof of ownership; no network password is involved.
+Without Docker, run `venv/bin/python server.py --reset-admin admin` from the Spooler folder, as the same user Spooler runs as (for example, not with `sudo` when Spooler runs as a normal user). It asks for the new password twice. If the username is an existing admin, its password is replaced; if it does not exist yet, a new admin account is created. It refuses to run while Spooler is running, and refuses to promote an existing non-admin account. Access to the data folder is the proof of ownership; no network password is involved.
 
 ## API keys
 

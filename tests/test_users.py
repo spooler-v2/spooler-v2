@@ -3,6 +3,8 @@
 import io
 import json
 import logging
+import os
+from pathlib import Path
 
 import pytest
 
@@ -186,6 +188,61 @@ def test_reset_admin_cli_rejects_a_password_mismatch_and_releases_the_lock():
     assert rc == 1 and out == "" and err == "Passwords do not match.\n"
     assert calls == {"acquired": 1, "released": 1}
     assert users.get_user("boss") is None
+
+
+@pytest.mark.parametrize("failure", [KeyboardInterrupt, EOFError])
+def test_reset_admin_cli_cancels_cleanly_when_the_prompt_aborts(failure):
+    users.ensure_initialised()
+    users.create_user("boss", "oldsecret1", "admin")
+    out, err = io.StringIO(), io.StringIO()
+    calls = {"acquired": 0, "released": 0}
+
+    def read_password(_prompt):
+        raise failure()
+
+    def acquire_lock():
+        calls["acquired"] += 1
+        return True
+
+    def release_lock():
+        calls["released"] += 1
+
+    try:
+        rc = users.reset_admin_cli(
+            ["--reset-admin", "boss"], read_password=read_password,
+            acquire_lock=acquire_lock, release_lock=release_lock, out=out, err=err)
+    except BaseException as e:
+        pytest.fail(f"CLI raised {type(e).__name__} instead of cancelling cleanly")
+    assert rc != 0
+    assert out.getvalue() == ""
+    assert err.getvalue() == "Cancelled, nothing was changed.\n"
+    assert calls == {"acquired": 1, "released": 1}
+    assert users.authenticate("boss", "oldsecret1") is True
+
+
+def test_reset_admin_keeps_existing_owner_when_run_as_root(monkeypatch):
+    users.ensure_initialised()
+    users.create_user("boss", "oldsecret1", "admin")
+    st = users._file().stat()
+    chowned = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chown", lambda p, uid, gid: chowned.append((Path(p).name, uid, gid)))
+    assert users.reset_admin_password("boss", "newsecret1") is False
+    assert any(name.startswith(".users.json.") and (uid, gid) == (st.st_uid, st.st_gid)
+               for name, uid, gid in chowned)
+
+
+def test_reset_admin_uses_data_dir_owner_for_a_new_users_file_when_run_as_root(monkeypatch):
+    path = persistence.DATA_DIR / "users.json"
+    users.ensure_initialised()
+    path.unlink()
+    st = persistence.DATA_DIR.stat()
+    chowned = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chown", lambda p, uid, gid: chowned.append((Path(p).name, uid, gid)))
+    assert users.reset_admin_password("boss", "newsecret1") is True
+    assert any(name.startswith(".users.json.") and (uid, gid) == (st.st_uid, st.st_gid)
+               for name, uid, gid in chowned)
 
 
 @pytest.mark.parametrize("argv", [

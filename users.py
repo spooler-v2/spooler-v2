@@ -131,8 +131,20 @@ def _load() -> dict:
         return _blank()
 
 
+def _write_owner(path: Path) -> tuple[int, int] | None:
+    """Keep the owner/group when root writes users.json (existing file or data folder)."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0 or not hasattr(os, "chown"):
+        return None
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        st = path.parent.stat()
+    return st.st_uid, st.st_gid
+
+
 def _save(data: dict) -> None:
-    _atomic_write(_file(), json.dumps(data, indent=2), mode=0o600)
+    path = _file()
+    _atomic_write(path, json.dumps(data, indent=2), mode=0o600, owner=_write_owner(path))
 
 
 # ── Migration from the legacy single-user model ─────────────────────────────
@@ -473,7 +485,12 @@ def reset_admin_cli(
         print(usage, file=err)
         return 2
     username = rest[0].strip()
-    if not acquire_lock():
+    try:
+        acquired = acquire_lock()
+    except OSError as e:
+        print(f"Error: {e}", file=err)
+        return 1
+    if not acquired:
         print("Error: Spooler is running for this data folder. Stop it first.", file=err)
         return 1
     try:
@@ -487,7 +504,13 @@ def reset_admin_cli(
         print(f"{verb} admin account '{username}'.", file=out)
         log.info("[Auth] Admin password reset via CLI for user '%s'", username)
         return 0
-    except ValueError as e:
+    except KeyboardInterrupt:
+        print("Cancelled, nothing was changed.", file=err)
+        return 130
+    except EOFError:
+        print("Cancelled, nothing was changed.", file=err)
+        return 1
+    except (ValueError, OSError) as e:
         print(f"Error: {e}", file=err)
         return 1
     finally:

@@ -204,7 +204,7 @@ docker compose run --rm spooler python3 server.py --reset-admin admin
 docker compose start spooler
 ```
 
-If the username is an existing admin its password is replaced; if it does not exist a new admin is created. It refuses while Spooler is running or if the name belongs to a non-admin account. See [Users and roles](guide/docs/users.md#lost-the-admin-password).
+If the username is an existing admin its password is replaced; if it does not exist a new admin is created. Run it as the user Spooler runs as (not with `sudo` for a normal-user install). It refuses while Spooler is running or if the name belongs to a non-admin account. See [Users and roles](guide/docs/users.md#lost-the-admin-password).
 
 ---
 
