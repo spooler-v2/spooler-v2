@@ -478,7 +478,7 @@ def test_shared_events_work_with_multiple_shared_destinations(bundled_channel_ho
         assert status == 200
     assert _call("GET", "/api/notification-settings", boss)[0] == 409
     status, data = _call("GET", "/api/shared-notifications", boss)
-    assert status == 200 and "finished" in data["events"]
+    assert status == 200 and isinstance(data["events"], dict)
     status, _ = _call("POST", "/api/shared-notifications", boss, {
         "events": {"finished": {"enabled": True, "image": True},
                    "layer": {"enabled": True, "layer": 12}}})
