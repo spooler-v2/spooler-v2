@@ -23,6 +23,7 @@ cancel their own jobs; "job.cancel_any" lets a higher role cancel anyone's.
 """
 
 import json
+import logging
 import os
 import threading
 import time
@@ -100,6 +101,11 @@ MAX_USERNAME_LEN = 40
 MAX_ROLE_LEN = 40
 
 _lock = threading.RLock()
+log = logging.getLogger(__name__)
+
+
+class UsersFileError(RuntimeError):
+    """users.json exists but could not be read, parsed or understood."""
 
 
 # ── Storage ─────────────────────────────────────────────────────────────────
@@ -116,13 +122,27 @@ def _blank() -> dict:
 
 
 def _load() -> dict:
+    path = _file()
     try:
-        data = json.loads(_file().read_text())
-        if not isinstance(data, dict) or "users" not in data or "roles" not in data:
-            return _blank()
-        return data
-    except Exception:
+        raw = path.read_text()
+    except FileNotFoundError:
         return _blank()
+    except OSError as e:
+        log.error("[Auth] Could not read %s: %s. Check the file's owner and permissions; "
+                  "setup and sign-in are blocked until it is fixed.", path, e)
+        raise UsersFileError("The users file could not be read. Check Spooler's logs.") from e
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        log.error("[Auth] %s is not valid JSON: %s. Restore or repair the file; "
+                  "it will not be overwritten.", path, e)
+        raise UsersFileError("The users file could not be read. Check Spooler's logs.") from e
+    if (not isinstance(data, dict) or not isinstance(data.get("users"), dict)
+            or not isinstance(data.get("roles"), dict)):
+        log.error("[Auth] %s has the wrong format: expected an object with users and roles. "
+                  "Restore or repair the file; it will not be overwritten.", path)
+        raise UsersFileError("The users file could not be read. Check Spooler's logs.")
+    return data
 
 
 def _save(data: dict) -> None:
@@ -136,8 +156,11 @@ def ensure_initialised() -> None:
     or the SPOOLER_USERNAME / SPOOLER_PW_HASH env vars) in as the first admin."""
     with _lock:
         if _file().exists():
+            try:
+                data = _load()
+            except UsersFileError:
+                return      # logged by _load; never overwrite a file we cannot read
             # Make sure the built-in admin role is always present and sane.
-            data = _load()
             changed = False
             if ADMIN_ROLE not in data["roles"]:
                 data["roles"][ADMIN_ROLE] = dict(DEFAULT_ROLES[ADMIN_ROLE])
