@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canOpenSettings, settingsNeeds } from './settings-access';
+import { canOpenSettings, settingsBlock, settingsNeeds } from './settings-access';
 
 describe('settingsNeeds', () => {
 	it('names the permission the page\'s own API demands', () => {
@@ -43,5 +43,12 @@ describe('canOpenSettings', () => {
 		expect(canOpenSettings('/settings/notifications', [], () => true)).toBe(true);
 		expect(canOpenSettings('/settings/buttons', ['settings.manage'], () => false)).toBe(false);
 		expect(canOpenSettings('/settings/printers', [], () => false)).toBe(true);
+	});
+
+	it('distinguishes a missing permission from a switched-off feature', () => {
+		expect(settingsBlock('/settings/users', [], () => true)).toBe('permission');
+		expect(settingsBlock('/settings/notifications', [], () => false)).toBe('feature');
+		expect(settingsBlock('/settings/buttons', [], () => false)).toBe('permission');
+		expect(settingsBlock('/settings/notifications', [], () => true)).toBeNull();
 	});
 });

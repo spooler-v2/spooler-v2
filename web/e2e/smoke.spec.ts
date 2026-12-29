@@ -285,6 +285,35 @@ test('at 360 px More opens the pages the tab bar has no room for', async ({ page
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+test('closing a button card keeps unsaved edits', async ({ page }) => {
+	await signIn(page, 'boss');
+	const faults = watch(page);
+	await page.goto('/settings/buttons');
+	await page.getByRole('button', { name: 'Add button' }).click();
+	const adding = page.locator('[data-slot="card"]').filter({ hasText: 'New button' });
+	await adding.getByPlaceholder('Power printer').fill('E2E button');
+	await adding.getByPlaceholder('https://home.example/api/webhook/…').fill('https://example.com/hook');
+	await adding.getByRole('button', { name: 'Save', exact: true }).click();
+
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'E2E button' });
+	await expect(card).toBeVisible();
+	await expect(card).toContainText('any time · global');
+	const toggle = card.locator('button[aria-expanded]');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	const labelInput = card.getByPlaceholder('Power printer');
+	await labelInput.fill('Unsaved label');
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await expect(labelInput).toBeHidden();
+	await toggle.click();
+	await expect(labelInput).toHaveValue('Unsaved label');
+
+	await card.getByRole('button', { name: 'Delete' }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(card).toHaveCount(0);
+	expect(faults).toEqual([]);
+});
+
 // The service worker is blocked so page.route can answer /api/me.
 test.describe('the Me page on a phone', () => {
 	test.use({ serviceWorkers: 'block', viewport: { width: 360, height: 800 } });

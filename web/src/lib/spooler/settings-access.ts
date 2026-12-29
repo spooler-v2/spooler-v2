@@ -14,9 +14,16 @@ export function settingsFeature(pathname: string): string | null {
 	return itemFor(pathname)?.feature ?? null;
 }
 
-export function canOpenSettings(pathname: string, perms: string[], featureOn?: (key: string) => boolean): boolean {
+export type SettingsBlock = 'permission' | 'feature' | null;
+
+export function settingsBlock(pathname: string, perms: string[], featureOn?: (key: string) => boolean): SettingsBlock {
 	const need = settingsNeeds(pathname);
-	if (need !== null && !perms.includes(need)) return false;
+	if (need !== null && !perms.includes(need)) return 'permission';
 	const feature = settingsFeature(pathname);
-	return feature === null || !featureOn || featureOn(feature);
+	if (feature !== null && featureOn && !featureOn(feature)) return 'feature';
+	return null;
+}
+
+export function canOpenSettings(pathname: string, perms: string[], featureOn?: (key: string) => boolean): boolean {
+	return settingsBlock(pathname, perms, featureOn) === null;
 }

@@ -69,7 +69,7 @@
 				<button type="button" class="hover:bg-accent flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left" aria-expanded={isOpen} onclick={() => toggle(b.id)}>
 					<span class="min-w-0 flex-1">
 						<span class="block font-medium">{b.label || 'New button'}</span>
-						<span class="text-muted-foreground block text-xs">{b.kind === 'power' ? 'Power · ' : ''}{b.method || 'POST'} · {b.when === 'idle' ? 'idle only' : 'any time'}{#if !placementPrinter} · {name(b.placement)}{/if}{b.kind === 'power' && b.auto_off && b.auto_off_mode === 'quiet_hours' ? ' · auto-off in quiet hours' : ''}</span>
+						<span class="text-muted-foreground block text-xs">{b.kind === 'power' ? 'Power · ' : ''}{b.method || 'POST'} · {b.when === 'idle' ? 'idle only' : 'any time'}{#if !placementPrinter}{' · '}{name(b.placement)}{/if}{b.kind === 'power' && b.auto_off && b.auto_off_mode === 'quiet_hours' ? ' · auto-off in quiet hours' : ''}</span>
 					</span>
 					<Badge variant="secondary">{b.kind === 'power' ? 'Power' : name(b.placement)}</Badge>
 					<ChevronRight class="text-muted-foreground size-4 transition-transform {isOpen ? 'rotate-90' : ''}" />
@@ -80,9 +80,7 @@
 					<a class="text-primary-ink inline-flex items-center gap-1 hover:underline" href="{resolve('/settings/printers')}#printer-{encodeURIComponent(b.placement ?? '')}">Attached to {placementPrinter.name}</a>
 				</div>
 			{/if}
-			{#if isOpen}
-				<div class="border-t px-4 py-4">{#key b.id + (b.vendor ?? '') + (b.label ?? '')}<ButtonEditor {b} {targets} />{/key}</div>
-			{/if}
+			<div class="border-t px-4 py-4" hidden={!isOpen}>{#key b.id + (b.vendor ?? '') + (b.label ?? '')}<ButtonEditor {b} {targets} />{/key}</div>
 		</Card.Root>
 	{:else}
 		{#if !adding}<p class="text-muted-foreground text-sm">No buttons yet.</p>{/if}
