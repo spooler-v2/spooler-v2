@@ -393,7 +393,7 @@ Spooler integrates with **[Spoolman](https://github.com/Donkie/Spoolman)**, an o
 - Runs on **port 7912** alongside Spooler (started automatically by Docker Compose)
 - Open **Spoolman UI** directly from the Spools panel
 - Add spools manually
-- **Filament catalogue import** (Settings → Spoolman) imports any brand's filament types from SpoolmanDB (Elegoo preselected)
+- **Spoolman filament catalogue** (Settings → Spoolman) imports any brand's filament types from SpoolmanDB (Elegoo preselected)
 - Spool **location** in Spoolman is set automatically to the printer's name (e.g. `CC2`) whenever a spool is linked to a slot or the printer connects — no manual setup needed
 
 By default, Spooler proxies the Spoolman UI through itself (so one port covers everything). To redirect the browser directly to Spoolman instead — useful if you run a separate reverse proxy or need better WebSocket support — set `PROXY_SPOOLMAN=false` in your `.env` file.
