@@ -40,21 +40,21 @@
 	type FieldDraft = Record<string, string | boolean>;
 
 	const t = (name: string, label: string, def: number, max: number): Param => ({ name, label, def, min: 1, max });
-	const GROUPS: { key: string; title: string; sub: string; events: Ev[] }[] = [
-		{ key: 'progress', title: 'Print progress', sub: 'Started, complete, paused, layer checkpoint', events: [
+	const GROUPS: { key: string; title: string; events: Ev[] }[] = [
+		{ key: 'progress', title: 'Print progress', events: [
 			{ key: 'finished', label: 'Print complete', desc: 'When a print finishes or is cancelled', image: true },
 			{ key: 'layer', label: 'Layer checkpoint', desc: 'When a specific layer number is reached', image: true, param: { name: 'layer', label: 'Notify at layer', def: 1, min: 1, max: 100000 } },
 			{ key: 'started', label: 'Print started', desc: 'When a print begins', image: true },
 			{ key: 'paused', label: 'Print paused', desc: "When a print pauses, with the cause (pauses you start from Spooler aren't announced)", image: true }
 		] },
-		{ key: 'problems', title: 'Problems', sub: 'Errors, filament runout, possible failure, overheat, offline', events: [
+		{ key: 'problems', title: 'Problems', events: [
 			{ key: 'nozzle_printing', label: 'Nozzle overheat', desc: 'When the nozzle exceeds a temperature during printing', param: t('threshold', 'Temperature (°C)', 260, 400) },
 			{ key: 'error', label: 'Print error', desc: 'When the printer reports an error, with the cause and code when known -- during a print, or a standalone run (e.g. a failed bed levelling/calibration)', image: true },
 			{ key: 'filament_runout', label: 'Filament runout', desc: 'When the printer stops because filament ran out', image: true },
 			{ key: 'spaghetti', label: 'Possible print failure', desc: 'When the spaghetti detector thinks a print is failing (set up under Settings → Camera & monitoring)', image: true },
 			{ key: 'offline', label: 'Printer offline', desc: 'When a printer has been unreachable for a while, and when it comes back', param: { name: 'minutes', label: 'Minutes offline before notifying', def: 5, min: 1, max: 1440 } }
 		] },
-		{ key: 'status', title: 'Reminders and status', sub: 'Nozzle hot or cooled, bed cooled, spool low, firmware, service', events: [
+		{ key: 'status', title: 'Reminders and status', events: [
 			{ key: 'nozzle_idle', label: 'Nozzle still hot', desc: 'When the nozzle is above a set temperature while idle', param: t('threshold', 'Temperature (°C)', 50, 400) },
 			{ key: 'nozzle_cooled', label: 'Nozzle cooled down', desc: 'When the nozzle was hot while idle and has cooled below a set temperature — for power-off automations', param: t('threshold', 'Temperature (°C)', 50, 400) },
 			{ key: 'bed_cooled', label: 'Bed cooled down', desc: 'When the print bed has cooled below a set temperature — for power-off automations and safe part removal', param: t('threshold', 'Temperature (°C)', 40, 120) },
@@ -517,13 +517,14 @@
 					{/each}
 
 					{#if !pluginCards.length && disabledPlugins.length}
-						<p class="text-muted-foreground px-1 text-xs">No notification channel plugins are enabled. Enable a transport under <a class="underline" href={resolve('/settings/plugins')}>Settings → Plugins</a>.</p>
+						<p class="text-muted-foreground px-1 text-xs">No notification channel plugins are enabled. Enable ntfy, Telegram, Discord, Mattermost, Webhook or another transport under <a class="underline" href={resolve('/settings/plugins')}>Settings → Plugins</a>.</p>
 					{/if}
 				</div>
 			</section>
 		{/if}
 
-		<section class="space-y-2">
+		{#if ownChannels || live.enabled('notify_webpush') || devices.length}
+			<section class="space-y-2">
 			<div class="flex items-baseline justify-between gap-3 px-1">
 				<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">{ownChannels ? 'My destinations' : 'Devices'}</h2>
 				<span class="text-muted-foreground text-xs">{myOn ? `${myOn} on` : 'None on'}</span>
@@ -576,7 +577,8 @@
 			{:else if ownChannels}
 				<p class="text-muted-foreground px-1 text-xs">No channel plugins are enabled for your own channels yet. Ask an admin to enable one under Settings → Plugins.</p>
 			{/if}
-		</section>
+			</section>
+		{/if}
 
 		{#if pluginNotifications.length}
 			<section class="space-y-2">

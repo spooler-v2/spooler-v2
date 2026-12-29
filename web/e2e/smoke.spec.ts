@@ -171,6 +171,22 @@ test('Notifications lays out destinations and events flat, without accordions', 
 	await expect(page.locator('main details')).toHaveCount(0);
 });
 
+test('Notifications hides an empty Devices section', async ({ page, browser }) => {
+	await signIn(page, 'boss');
+	await page.request.patch('/api/features', { data: { key: 'notify_webpush', enabled: false } });
+	const emma = await (await browser.newContext()).newPage();
+	try {
+		await signIn(emma, 'emma');
+		await emma.goto('/settings/notifications');
+		await emma.waitForLoadState('networkidle');
+		await expect(emma.getByRole('heading', { name: 'Devices', exact: true })).toHaveCount(0);
+		await expect(emma.getByText('No devices get push notifications for you yet.')).toHaveCount(0);
+	} finally {
+		await emma.context().close();
+		await page.request.patch('/api/features', { data: { key: 'notify_webpush', enabled: true } }).catch(() => {});
+	}
+});
+
 test('saving a connection clears and restores the missing-settings note', async ({ page }) => {
 	await signIn(page, 'boss');
 	await page.request.patch('/api/integrations', { data: { values: { 'mqtt.url': '' } } });
@@ -247,6 +263,28 @@ test.describe('settings pages that call the API', () => {
 		await sw.click();
 		await expect(page.getByText('That switch could not be saved')).toBeVisible();
 		await expect(sw).toBeChecked({ checked: before });
+	});
+
+	test('the login-off warning shows once on Camera & monitoring', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/security-status', (route) => route.fulfill({ json: { auth_enabled: false } }));
+		await page.goto('/settings/camera');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText(/Login is switched off/)).toHaveCount(1);
+	});
+
+	test('integration fields show where a value comes from', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/integrations', async (route) => {
+			const response = await route.fetch();
+			const data = await response.json();
+			const field = data.fields.find((f: { key: string }) => f.key === 'mqtt.url');
+			if (field) field.source = 'env';
+			await route.fulfill({ response, json: data });
+		});
+		await page.goto('/settings/mqtt');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText('From .env', { exact: true })).toBeVisible();
 	});
 
 	test('Server says when environment settings cannot load', async ({ page }) => {

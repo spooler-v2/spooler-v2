@@ -16,6 +16,9 @@
 
 	let { groups }: { groups: IntegrationGroup[] } = $props();
 
+	const SOURCE: Record<string, string> = { env: 'From .env', ui: 'Set in Spooler' };
+	const sourceLabel = (f: Field) => SOURCE[f.source ?? ''] ?? '';
+
 	let fields = $state<Field[]>([]);
 	let tests = $state<Record<string, Test>>({});
 	let draft = $state<Record<string, string | number | boolean>>({});
@@ -118,14 +121,20 @@
 							{#if f.type === 'bool'}
 								<div class="flex items-center justify-between gap-4 sm:col-span-2">
 									<div class="min-w-0 flex-1">
-										<Label for="i-{f.key}" class="font-normal">{f.label}</Label>
+										<div class="flex flex-wrap items-baseline gap-x-2">
+											<Label for="i-{f.key}" class="font-normal">{f.label}</Label>
+											{#if sourceLabel(f)}<span class="text-muted-foreground text-3xs">{sourceLabel(f)}</span>{/if}
+										</div>
 										{#if f.locked}<div class="text-warning mt-0.5 text-xs">Locked by server configuration</div>{/if}
 									</div>
 									<Switch id="i-{f.key}" checked={!!draft[f.key]} disabled={f.locked} onCheckedChange={(v) => (draft[f.key] = v)} />
 								</div>
 							{:else}
 								<div class="space-y-1.5 {f.type === 'path' ? 'sm:col-span-2' : ''}">
-									<Label for="i-{f.key}" class="font-normal">{f.label}</Label>
+									<div class="flex flex-wrap items-baseline gap-x-2">
+										<Label for="i-{f.key}" class="font-normal">{f.label}</Label>
+										{#if sourceLabel(f)}<span class="text-muted-foreground text-3xs">{sourceLabel(f)}</span>{/if}
+									</div>
 									<div class="flex gap-2">
 										<Input id="i-{f.key}" class="min-w-0 flex-1" type={f.type === 'secret' ? 'password' : f.type === 'int' ? 'number' : 'text'} autocomplete="off" disabled={f.locked}
 											placeholder={f.type === 'secret' ? (f.set ? '•••• (leave blank to keep)' : 'Not set') : ''}

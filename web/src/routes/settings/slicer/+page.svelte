@@ -12,7 +12,7 @@
 
 <div class="max-w-2xl space-y-6">
 	<section class="space-y-2">
-		<h2 class="text-muted-foreground px-1 text-xs font-medium tracking-wider uppercase">Integrations</h2>
+		<h2 class="text-muted-foreground px-1 text-xs font-medium tracking-wider uppercase">Queue and requests</h2>
 		<FeaturePanel keys={['job_queue', 'slicer_upload', 'print_requests']} />
 	</section>
 	<section class="space-y-2">
