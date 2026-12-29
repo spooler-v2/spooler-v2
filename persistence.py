@@ -208,12 +208,32 @@ def instance_lock_path() -> Path:
     return DATA_DIR / ".spooler.lock"
 
 
+def _chown_best_effort(path: Path, owner: tuple[int, int], *, watch: Path | None = None) -> bool:
+    """Give a file an owner when running as root; skip if it matches, warn on failure."""
+    if not hasattr(os, "chown"):
+        return True
+    try:
+        st = path.stat()
+    except OSError:
+        st = None
+    if st is not None and (st.st_uid, st.st_gid) == owner:
+        return True
+    try:
+        os.chown(path, owner[0], owner[1])
+        return True
+    except OSError as e:
+        log.warning("[Persistence] Could not set the owner of %s to %s:%s (%s); "
+                    "continuing anyway. Check the data folder owner or run Spooler as that user.",
+                    watch or path, owner[0], owner[1], e)
+        return False
+
+
 def _match_data_dir_owner(path: Path) -> None:
     """When root creates a lock in the data folder, give it the folder's owner/group."""
     if not hasattr(os, "geteuid") or os.geteuid() != 0 or not hasattr(os, "chown"):
         return
     st = path.parent.stat()
-    os.chown(path, st.st_uid, st.st_gid)
+    _chown_best_effort(path, (st.st_uid, st.st_gid))
 
 
 def try_acquire_instance_lock() -> bool:
@@ -295,7 +315,7 @@ def _atomic_write(path: Path, text: "str | bytes", mode: int | None = None,
             f.flush()
             os.fsync(f.fileno())
         if owner is not None:
-            os.chown(tmp_name, owner[0], owner[1])
+            _chown_best_effort(Path(tmp_name), owner, watch=path)
         os.replace(tmp_name, path)
         if mode is not None:
             os.chmod(path, mode)

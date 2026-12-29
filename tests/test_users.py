@@ -4,7 +4,6 @@ import io
 import json
 import logging
 import os
-from pathlib import Path
 
 import pytest
 
@@ -220,29 +219,37 @@ def test_reset_admin_cli_cancels_cleanly_when_the_prompt_aborts(failure):
     assert users.authenticate("boss", "oldsecret1") is True
 
 
-def test_reset_admin_keeps_existing_owner_when_run_as_root(monkeypatch):
+def test_reset_admin_save_continues_when_chown_is_not_permitted(monkeypatch, caplog):
+    path = persistence.DATA_DIR / "users.json"
+    monkeypatch.setattr(users, "_write_owner", lambda _p: (4242, 4242))
+    monkeypatch.setattr(os, "chown", lambda *a, **k: (_ for _ in ()).throw(PermissionError(1, "Operation not permitted")))
+    with caplog.at_level(logging.WARNING, logger="persistence"):
+        users.ensure_initialised()
+    assert path.exists()
+    assert str(path) in caplog.text and "Operation not permitted" in caplog.text
+
+
+def test_reset_admin_cli_warns_but_succeeds_when_chown_is_not_permitted(monkeypatch, caplog):
     users.ensure_initialised()
     users.create_user("boss", "oldsecret1", "admin")
-    st = users._file().stat()
-    chowned = []
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
-    monkeypatch.setattr(os, "chown", lambda p, uid, gid: chowned.append((Path(p).name, uid, gid)))
-    assert users.reset_admin_password("boss", "newsecret1") is False
-    assert any(name.startswith(".users.json.") and (uid, gid) == (st.st_uid, st.st_gid)
-               for name, uid, gid in chowned)
+    monkeypatch.setattr(users, "_write_owner", lambda _p: (4242, 4242))
+    monkeypatch.setattr(os, "chown", lambda *a, **k: (_ for _ in ()).throw(PermissionError(1, "Operation not permitted")))
+    with caplog.at_level(logging.WARNING, logger="persistence"):
+        rc, out, err, calls = _run_cli(["--reset-admin", "boss"], ["newsecret1", "newsecret1"])
+    assert rc == 0 and out == "Password reset for admin account 'boss'.\n"
+    assert "Warning:" in err and "users.json" in err
+    assert users.authenticate("boss", "newsecret1") is True
+    assert str(users._file()) in caplog.text
 
 
-def test_reset_admin_uses_data_dir_owner_for_a_new_users_file_when_run_as_root(monkeypatch):
-    path = persistence.DATA_DIR / "users.json"
+def test_write_owner_uses_existing_file_or_data_folder_when_run_as_root(monkeypatch):
     users.ensure_initialised()
-    path.unlink()
-    st = persistence.DATA_DIR.stat()
-    chowned = []
+    st = users._file().stat()
     monkeypatch.setattr(os, "geteuid", lambda: 0)
-    monkeypatch.setattr(os, "chown", lambda p, uid, gid: chowned.append((Path(p).name, uid, gid)))
-    assert users.reset_admin_password("boss", "newsecret1") is True
-    assert any(name.startswith(".users.json.") and (uid, gid) == (st.st_uid, st.st_gid)
-               for name, uid, gid in chowned)
+    assert users._write_owner(users._file()) == (st.st_uid, st.st_gid)
+    users._file().unlink()
+    dst = persistence.DATA_DIR.stat()
+    assert users._write_owner(users._file()) == (dst.st_uid, dst.st_gid)
 
 
 @pytest.mark.parametrize("argv", [

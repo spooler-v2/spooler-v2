@@ -499,10 +499,20 @@ def reset_admin_cli(
         if pw != pw2:
             print("Passwords do not match.", file=err)
             return 1
+        expected_owner = _write_owner(_file())
         created = reset_admin_password(username, pw)
         verb = "Created" if created else "Password reset for"
         print(f"{verb} admin account '{username}'.", file=out)
         log.info("[Auth] Admin password reset via CLI for user '%s'", username)
+        if expected_owner is not None:
+            try:
+                st = _file().stat()
+            except OSError:
+                st = None
+            if st is not None and (st.st_uid, st.st_gid) != expected_owner:
+                print(f"Warning: {_file()} is owned by {st.st_uid}:{st.st_gid}, not "
+                      f"{expected_owner[0]}:{expected_owner[1]}; Spooler may not be able to read it. "
+                      "Run this as the user Spooler runs as, or fix the file's owner.", file=err)
         return 0
     except KeyboardInterrupt:
         print("Cancelled, nothing was changed.", file=err)
