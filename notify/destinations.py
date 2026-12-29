@@ -249,7 +249,7 @@ def _plugin_transport(entry: dict, host_obj=None) -> dict:
         "plugin_id": entry.get("plugin_id", ""),
         "plugin_name": entry.get("plugin_name", ""),
         "version": entry.get("version", ""),
-        "source": entry.get("source", "user"),
+        "source": "plugin",
         "enabled": bool(entry.get("enabled")),
         "state": str(entry.get("state") or ""),
         "error": entry.get("error"),
@@ -265,16 +265,21 @@ def _plugin_transport(entry: dict, host_obj=None) -> dict:
 
 def transport_catalog(host_obj=None) -> list[dict]:
     h = _host(host_obj)
+    data = _load()
+    counts: dict[str, int] = {}
+    for dest in data["destinations"]:
+        counts[dest.transport] = counts.get(dest.transport, 0) + 1
     out: list[dict] = []
     for key in ("webpush", "mqtt"):
         meta = _core_transport(key)
+        meta["destination_count"] = counts.get(key, 0)
         if key == "mqtt":
             meta["commands_destination_id"] = None
         out.append(meta)
     for entry in h.channel_catalog():
         meta = _plugin_transport(entry, h)
+        meta["destination_count"] = counts.get(meta["key"], 0)
         if meta["key"] == TELEGRAM:
-            data = _load()
             meta["commands_destination_id"] = data["commands_destination"].get(TELEGRAM)
         out.append(meta)
     return out
@@ -631,7 +636,7 @@ def describe(dest: Destination, host_obj=None, data: dict | None = None) -> dict
         "transport_label": meta.get("label", dest.transport),
         "supports_image": bool(meta.get("supports_image", True)),
         "available": available,
-        "borrowers": _borrowers(store, dest.transport) if dest.share_credentials else 0,
+        "borrowers": _borrowers(store, dest.transport) if dest.owner == "" else 0,
         "share_credentials_supported": bool(meta.get("shareable_fields")),
         "shared_credentials_available": bool(
             dest.owner and dest.use_shared_credentials
@@ -645,6 +650,46 @@ def describe(dest: Destination, host_obj=None, data: dict | None = None) -> dict
 def list_destinations(owner: str = "", host_obj=None) -> list[dict]:
     data = _load()
     return [describe(d, host_obj, data) for d in data["destinations"] if d.owner == owner]
+
+
+def get_destination(dest_id: str, owner: str | None = None) -> Destination | None:
+    dest = next((d for d in _load()["destinations"] if d.id == dest_id), None)
+    if dest is None or (owner is not None and dest.owner != owner):
+        return None
+    return dest
+
+
+def any_shared_destination(transport: str) -> bool:
+    return any(d.owner == "" and d.transport == transport and d.enabled
+               for d in _load()["destinations"])
+
+
+def any_shared_configured(transport: str, host_obj=None) -> bool:
+    data = _load()
+    for dest in data["destinations"]:
+        if dest.owner == "" and dest.transport == transport:
+            _settings, configured, _reason = resolve(dest, host_obj, data)
+            if configured:
+                return True
+    return False
+
+
+def active_shared_transport_keys(host_obj=None) -> list[str]:
+    data = _load()
+    keys: set[str] = set()
+    for dest in data["destinations"]:
+        if dest.owner != "" or not dest.enabled:
+            continue
+        meta = transport_meta(dest.transport, host_obj)
+        if meta is None:
+            continue
+        available, _reason = _transport_available(meta, host_obj)
+        if not available:
+            continue
+        _settings, configured, _reason = resolve(dest, host_obj, data)
+        if configured:
+            keys.add(dest.transport)
+    return sorted(keys)
 
 
 def _obj(owner: str = "", host_obj=None) -> list[Destination]:
@@ -1007,11 +1052,10 @@ def single_personal(owner: str, transport: str, host_obj=None) -> Destination | 
 # ── legacy channel API compatibility ────────────────────────────────────────
 
 def _old_fallback_keys(spec: manifest_mod.ChannelSpec) -> set[str]:
-    keys = {f.key for f in spec.user_fields if f.legacy_fallback and f.shareable}
-    # Bundled Telegram used fallback_shared before the manifest switched to shareable.
-    if spec.key == "telegram":
-        keys.add("token")
-    return keys
+    # Old implicit fallback was on optional-in-TOML/required-in-practice fields such
+    # as the Telegram bot token; a legacy manifest also marks it with fallback_shared.
+    return {f.key for f in spec.user_fields
+            if f.shareable and (f.legacy_fallback or f.required)}
 
 
 def legacy_shared_update(transport: str, values: dict, clear: list | tuple = (),
@@ -1024,8 +1068,10 @@ def legacy_shared_update(transport: str, values: dict, clear: list | tuple = (),
         raise DestinationError(f"Unknown channel {transport!r}.")
     dest = single_shared(transport, host_obj)
     spec = _spec_for(transport, host_obj)
+    fallback = _old_fallback_keys(spec) if spec else set()
     if dest is None:
-        share = bool(spec and _old_fallback_keys(spec))
+        share = bool(fallback and any(
+            key in values and values.get(key) not in ("", None) for key in fallback))
         _dest, changed = create_destination(
             transport, meta["label"], owner="", enabled=True,
             share_credentials=share, values=values, clear=clear,
@@ -1033,6 +1079,12 @@ def legacy_shared_update(transport: str, values: dict, clear: list | tuple = (),
         return changed
     _dest, changed = update_destination(
         dest.id, owner="", values=values, clear=clear, host_obj=host_obj, legacy=True)
+    fresh = get_destination(dest.id, "")
+    if fresh is not None and spec is not None and fallback and not fresh.share_credentials:
+        settings, _missing = _resolve_fields(fresh, tuple(spec.shared_fields), host_obj=host_obj)
+        if any(settings.get(key) not in ("", None) for key in fallback):
+            update_destination(dest.id, owner="", share_credentials=True,
+                               host_obj=host_obj, legacy=True)
     return changed
 
 
@@ -1048,7 +1100,11 @@ def legacy_my_update(user: str, transport: str, enabled: bool | None = None,
     dest = single_personal(user, transport, host_obj)
     spec = _spec_for(transport, host_obj)
     if dest is None:
-        use = bool(spec and _old_fallback_keys(spec))
+        fallback = _old_fallback_keys(spec) if spec else set()
+        supplied_own = any(
+            key in (values or {}) and (values or {}).get(key) not in ("", None)
+            for key in fallback)
+        use = bool(fallback and not supplied_own)
         _dest, changed = create_destination(
             transport, meta["label"], owner=user,
             enabled=bool(enabled) if enabled is not None else False,
@@ -1138,10 +1194,9 @@ def migrate_from_channels(found, host_obj=None) -> int:
                             and shared_eff.get(key) is not None):
                         relied_users.add(user)
 
-            shared_configured = any(
-                f.shareable and f.required and shared_eff.get(f.key) not in (None, "")
-                for f in spec.shared_fields)
-            share_credentials = bool(fallback and shared_configured)
+            fallback_configured = any(
+                shared_eff.get(key) not in (None, "") for key in fallback)
+            share_credentials = bool(fallback and fallback_configured)
             if relied_users:
                 share_credentials = True
             shared_id = None

@@ -182,13 +182,7 @@ def channel_configured(key: str, host_obj=None) -> bool:
         return True
     if key == "mqtt":
         return bool(config.get("mqtt.url"))
-    data = destinations._load()
-    for dest in data["destinations"]:
-        if dest.owner == "" and dest.transport == key:
-            _settings, configured, _reason = destinations.resolve(dest, host_obj, data)
-            if configured:
-                return True
-    return False
+    return destinations.any_shared_configured(key, host_obj)
 
 
 def active_channel_keys(host_obj=None) -> list[str]:
@@ -197,24 +191,11 @@ def active_channel_keys(host_obj=None) -> list[str]:
     out: list[str] = []
     if features.is_enabled("notify_webpush"):
         out.append("webpush")
-    plugin_keys: list[str] = []
-    for entry in h.channel_catalog():
-        key = entry.get("key")
-        if not key or not entry.get("active") or key in CORE_CHANNELS:
-            continue
-        data = destinations._load()
-        for dest in data["destinations"]:
-            if dest.owner == "" and dest.transport == key and dest.enabled:
-                meta = destinations._plugin_transport(entry, h)
-                available, _ = destinations._transport_available(meta, h)
-                _settings, configured, _ = destinations.resolve(dest, h, data)
-                if available and configured:
-                    plugin_keys.append(key)
-                    break
-    out.extend(sorted(set(plugin_keys)))
+    active = [key for key in destinations.active_shared_transport_keys(h)
+              if key not in CORE_CHANNELS and key in {e.get("key") for e in h.channel_catalog()}]
+    out.extend(sorted(set(active)))
     if (features.is_enabled("notify_mqtt") and config.get("mqtt.url")
-            and any(d.owner == "" and d.transport == "mqtt" and d.enabled
-                    for d in destinations._load()["destinations"])):
+            and destinations.any_shared_destination("mqtt")):
         out.append("mqtt")
     return out
 
@@ -326,7 +307,9 @@ def remove_user(user: str, host_obj=None) -> None:
     handled: set[str] = set()
     try:
         entries = h.channel_catalog()
-    except Exception:
+    except Exception as e:
+        log.warning("[Notify] could not list channels while removing %s: %s: %s",
+                    user, type(e).__name__, e)
         entries = []
     for entry in entries:
         plugin_id = entry.get("plugin_id")

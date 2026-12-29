@@ -229,6 +229,9 @@ def test_share_credentials_is_unique_and_borrowers_need_confirmation(bundled_cha
     status, data = _call("PATCH", f"/api/destinations/{a_id}", boss,
                          {"share_credentials": False, "confirm_borrowers": True})
     assert status == 200
+    status, data = _call("GET", "/api/destinations", boss)
+    off = next(d for d in data["destinations"] if d["id"] == a_id)
+    assert off["share_credentials"] is False and off["borrowers"] == 1
     status, data = _call("GET", "/api/my-destinations", login["kid"])
     mine = next(d for d in data["destinations"] if d["id"] == personal_id)
     assert mine["configured"] is False and mine["state"] == "unconfigured"
@@ -285,8 +288,10 @@ def test_transport_catalog_and_core_destination_scopes(bundled_channel_host, log
     by_key = {t["key"]: t for t in data["transports"]}
     assert by_key["webpush"]["source"] == "core" and by_key["webpush"]["scopes"] == ["personal"]
     assert by_key["mqtt"]["source"] == "core" and by_key["mqtt"]["scopes"] == ["shared"]
-    assert "telegram" in by_key and "token" in by_key["telegram"]["shareable_fields"]
+    assert "telegram" in by_key and by_key["telegram"]["source"] == "plugin"
+    assert "token" in by_key["telegram"]["shareable_fields"]
     assert "personal" in by_key["telegram"]["scopes"]
+    assert by_key["mqtt"]["destination_count"] == 1
 
     # Browser push devices and MQTT personal destinations are refused.
     status, data = _create(boss, "webpush", "Browser")
@@ -354,6 +359,8 @@ def test_old_channel_endpoints_are_shims_and_409_with_multiple_destinations(
     status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", boss,
                          {"values": {"topic": "three"}})
     assert status == 409 and "More than one" in data["error"]
+    assert _call("GET", "/api/notification-settings", boss)[0] == 409
+    assert _call("POST", "/api/integrations/ntfy/test", boss)[0] == 409
 
     # Personal old endpoint works once and 409s with two destinations.
     status, data = _call("PATCH", "/api/my-channels", kid, {
@@ -365,6 +372,103 @@ def test_old_channel_endpoints_are_shims_and_409_with_multiple_destinations(
     assert status == 200
     status, data = _call("GET", "/api/my-channels", kid)
     assert status == 409 and "More than one" in data["error"]
+
+
+def test_destination_routes_refuse_permissions_cross_owner_and_bad_bodies(
+        bundled_channel_host, login, monkeypatch):
+    boss, kid = login["boss"], login["kid"]
+    shared, _ = destinations.create_destination(
+        "ntfy", "Shared", owner="", values={"topic": "t"})
+    personal, _ = destinations.create_destination(
+        "ntfy", "Boss own", owner="boss", values={"topic": "b"})
+
+    # Non-admin cannot use the shared destination routes or transport settings.
+    assert _call("GET", "/api/destinations", kid)[0] == 403
+    assert _call("POST", "/api/destinations", kid,
+                 {"transport": "ntfy", "name": "X"})[0] == 403
+    assert _call("PATCH", f"/api/destinations/{shared.id}", kid,
+                 {"name": "X"})[0] == 403
+    assert _call("DELETE", f"/api/destinations/{shared.id}", kid)[0] == 403
+    assert _call("POST", f"/api/destinations/{shared.id}/test", kid)[0] == 403
+    assert _call("PATCH", "/api/transports/telegram", kid,
+                 {"commands_destination_id": None})[0] == 403
+
+    # Personal routes require notify.channels and only touch the caller's own.
+    users.update_role("operator", permissions=["view"])
+    assert _call("GET", "/api/my-destinations", kid)[0] == 403
+    users.update_role("operator", permissions=["view", "notify.channels"])
+    assert _call("PATCH", f"/api/my-destinations/{personal.id}", kid,
+                 {"name": "Taken"})[0] == 404
+    assert _call("DELETE", f"/api/my-destinations/{personal.id}", kid)[0] == 404
+    assert _call("POST", f"/api/my-destinations/{personal.id}/test", kid)[0] == 404
+
+    # Bad body types fail with an actionable 400 instead of being coerced.
+    status, data = _call("POST", "/api/destinations", boss, {
+        "transport": "ntfy", "name": "Bad", "enabled": "false"})
+    assert status == 400 and "enabled must be true or false" in data["error"]
+    status, data = _call("POST", "/api/destinations", boss, {
+        "transport": "ntfy", "name": "Bad", "values": []})
+    assert status == 400 and "values must be an object" in data["error"]
+    status, data = _call("PATCH", f"/api/destinations/{shared.id}", boss,
+                         {"clear": "topic"})
+    assert status == 400 and "clear must be a list" in data["error"]
+    status, data = _call("PATCH", f"/api/destinations/{shared.id}", boss,
+                         {"enabled": 1})
+    assert status == 400 and "enabled must be true or false" in data["error"]
+
+    # Destination test routes use only that destination and report unconfigured.
+    from notify import channel_settings
+    sent = []
+    monkeypatch.setattr(channel_settings, "send_destination",
+                        lambda dest, n, settings, host_obj=None: sent.append(
+                            (dest.id, settings["topic"])))
+    status, data = _call("POST", f"/api/destinations/{shared.id}/test", boss)
+    assert status == 200 and data["ok"] is True
+    assert sent == [(shared.id, "t")]
+    status, data = _call("POST", "/api/my-destinations", boss, {
+        "transport": "ntfy", "name": "Empty"})
+    assert status == 200
+    empty_id = data["destination"]["id"]
+    status, data = _call("POST", f"/api/my-destinations/{empty_id}/test", boss)
+    assert status == 400 and data["ok"] is False and "settings" in data["message"].lower()
+
+
+def test_legacy_shims_do_not_force_borrowing_or_sharing_before_configured(
+        bundled_channel_host, login):
+    boss, kid = login["boss"], login["kid"]
+    # Old shared API with no credential yet does not mark sharing on.
+    status, data = _call("PATCH", "/api/notification-settings/channels/telegram", boss,
+                         {"values": {"chat_id": "-100"}})
+    assert status == 200
+    shared = next(d for d in destinations.shared_destinations()
+                  if d.transport == "telegram")
+    assert shared.share_credentials is False
+    # A personal destination with its own token does not borrow shared credentials.
+    status, data = _call("PATCH", "/api/my-channels", kid, {
+        "channel": "telegram", "enabled": True,
+        "values": {"chat_id": "42", "token": "222:own-token"}})
+    assert status == 200
+    own = next(d for d in destinations.personal_destinations("kid")
+               if d.transport == "telegram")
+    assert own.use_shared_credentials is False
+    assert destinations.resolve(own)[0]["token"] == "222:own-token"
+    # Once the old shared API saves the shared bot token, it turns sharing on.
+    status, _ = _call("PATCH", "/api/notification-settings/channels/telegram", boss,
+                      {"values": {"token": "111:shared-token"}})
+    assert status == 200
+    shared = next(d for d in destinations.shared_destinations()
+                  if d.transport == "telegram")
+    assert shared.share_credentials is True
+    # A new destination created without its own token still uses the old fallback.
+    users.create_user("sam", "secret1", "operator")
+    sam = auth._create_session("sam")
+    status, _ = _call("PATCH", "/api/my-channels", sam, {
+        "channel": "telegram", "enabled": True, "values": {"chat_id": "43"}})
+    assert status == 200
+    own = next(d for d in destinations.personal_destinations("sam")
+               if d.transport == "telegram")
+    assert own.use_shared_credentials is True
+    assert destinations.resolve(own)[0]["token"] == "111:shared-token"
 
 
 def test_telegram_commands_destination_is_explicit_and_delete_clears_it(

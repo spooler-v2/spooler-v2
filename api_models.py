@@ -922,6 +922,7 @@ class NotificationTransport(BaseModel):
     shared_fields: list[NotificationChannelField] = Field(default_factory=list)
     user_fields: list[NotificationChannelField] = Field(default_factory=list)
     commands_destination_id: str | None = None
+    destination_count: int = 0
 
 
 class NotificationTransportsResponse(BaseModel):

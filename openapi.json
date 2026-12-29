@@ -5180,6 +5180,11 @@
             ],
             "title": "Commands Destination Id"
           },
+          "destination_count": {
+            "default": 0,
+            "title": "Destination Count",
+            "type": "integer"
+          },
           "enabled": {
             "default": true,
             "title": "Enabled",

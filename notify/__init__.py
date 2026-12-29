@@ -332,6 +332,15 @@ def _deliver(n: Notification, channels: list) -> None:
             log.warning(f"[Notify] {label} error: {type(e).__name__}")
 
 
+def _unique_personal_channels(user: str) -> list[str]:
+    from . import user_channels
+    names: list[str] = []
+    for name, _settings in user_channels.active(user):
+        if name not in names:
+            names.append(name)
+    return names
+
+
 def _user_channels(n: Notification) -> list:
     """Users' own channels that should get `n`: the user wants this event,
     may see the printer and is still allowed to have own channels."""
@@ -347,12 +356,7 @@ def _user_channels(n: Notification) -> list:
             continue
         if not push._may_receive(user, key, n.printer_id, shared):
             continue
-        seen: set[str] = set()
-        for name, _settings in user_channels.active(user):
-            if name in seen:
-                continue
-            seen.add(name)
-            out.append((f"{user}/{name}", name, user))
+        out += [(f"{user}/{name}", name, user) for name in _unique_personal_channels(user)]
     return out
 
 
@@ -381,12 +385,8 @@ def notify_user(user: str, n: Notification) -> bool:
     n.only_user = user
     channels: list = ["webpush"] if "webpush" in notifiers.active_channels() else []
     if users.has_permission(user, user_channels.PERMISSION):
-        seen: set[str] = set()
-        for name, _settings in user_channels.active(user):
-            if name in seen:
-                continue
-            seen.add(name)
-            channels.append((f"{user}/{name}", name, user))
+        channels += [(f"{user}/{name}", name, user)
+                     for name in _unique_personal_channels(user)]
     if not channels:
         return False
     log.info(f"[Notify] {n.event} -> {user}")
@@ -394,11 +394,16 @@ def notify_user(user: str, n: Notification) -> bool:
     return True
 
 
+def test_notification() -> Notification:
+    return Notification(event="test", printer_id="",
+                        title="Spooler — test notification",
+                        body="If you can read this, this channel works.")
+
+
 def send_test(channel: str, user: str | None = None) -> None:
     """Send a test message through one channel right now (not queued), so the
     caller can report success or the readable failure. Ignores event settings."""
-    n = Notification(event="test", printer_id="", title="Spooler — test notification",
-                     body="If you can read this, this channel works.")
+    n = test_notification()
     if channel in notifiers.CHANNELS:
         notifiers.send(channel, n, user=user)
         return

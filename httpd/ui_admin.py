@@ -423,7 +423,7 @@ def _my_channels_get_sync(view: _AuthRequest) -> tuple[int, Any]:
     try:
         return 200, {"channels": user_channels.describe(user)}
     except destinations.DestinationConflict as e:
-        return 409, {"error": str(e)}
+        return 409, _destination_error_payload(e)
 
 
 def _my_channels_update_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int, Any]:
@@ -439,7 +439,7 @@ def _my_channels_update_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int
         user_channels.update(user, str(body.get("channel", "")),
                              None if enabled is None else bool(enabled), values, clear)
     except destinations.DestinationConflict as e:
-        return 409, {"error": str(e)}
+        return 409, _destination_error_payload(e)
     except ValueError as e:
         return 400, {"error": str(e)}
     except Exception:
@@ -447,7 +447,7 @@ def _my_channels_update_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int
     try:
         channels = user_channels.describe(user)
     except destinations.DestinationConflict as e:
-        return 409, {"error": str(e)}
+        return 409, _destination_error_payload(e)
     return 200, {"ok": True, "channels": channels}
 
 
@@ -458,8 +458,12 @@ def _my_channel_test_sync(channel: str, view: _AuthRequest) -> tuple[int, Any]:
     entry = channel_settings.find_channel(channel)
     if entry is None or not entry.get("active") or not entry.get("user_configuration"):
         return 404, {"error": "Not found"}
-    data = channel_settings.user_channel(entry, user)
-    if not data.user_configured(user):
+    try:
+        data = channel_settings.user_channel(entry, user)
+        configured = data.user_configured(user)
+    except destinations.DestinationConflict as e:
+        return 409, _destination_error_payload(e)
+    if not configured:
         spec = channel_settings.channel_spec(entry)
         message = "Fill in the channel's settings first."
         if spec.user_help:
@@ -539,41 +543,75 @@ def _destinations_get_sync(owner: str = "") -> dict:
     return {"destinations": destinations.list_destinations(owner)}
 
 
+def _body_bool(body: dict, key: str, default: bool | None = None) -> bool | None:
+    if key not in body:
+        return default
+    if not isinstance(body[key], bool):
+        raise ValueError(f"{key} must be true or false")
+    return body[key]
+
+
+def _body_values(body: dict, *, required: bool = False) -> dict:
+    if "values" not in body:
+        if required:
+            return {}
+        return {}
+    if not isinstance(body["values"], dict):
+        raise ValueError("values must be an object")
+    return body["values"]
+
+
+def _body_clear(body: dict) -> list[str]:
+    if "clear" not in body:
+        return []
+    raw = body["clear"]
+    if not isinstance(raw, list) or any(not isinstance(k, str) for k in raw):
+        raise ValueError("clear must be a list of field names")
+    return raw
+
+
 def _destination_create_sync(owner: str, body: Any) -> tuple[int, Any]:
     if not isinstance(body, dict):
         return 400, {"error": "Expected a JSON object"}
     try:
+        transport_key = body.get("transport", "")
+        name = body.get("name", "")
+        if not isinstance(transport_key, str) or not isinstance(name, str):
+            raise ValueError("transport and name must be strings")
         dest, _changed = destinations.create_destination(
-            str(body.get("transport", "")), str(body.get("name", "")),
-            owner=owner, enabled=bool(body.get("enabled", True)),
-            share_credentials=bool(body.get("share_credentials", False)),
-            use_shared_credentials=bool(body.get("use_shared_credentials", False)),
-            values=body.get("values") if isinstance(body.get("values"), dict) else {})
+            transport_key, name, owner=owner,
+            enabled=_body_bool(body, "enabled", True) is True,
+            share_credentials=_body_bool(body, "share_credentials", False) is True,
+            use_shared_credentials=_body_bool(
+                body, "use_shared_credentials", False) is True,
+            values=_body_values(body, required=True))
     except destinations.DestinationError as e:
         return _destinations_error(e)
+    except ValueError as e:
+        return 400, {"error": str(e)}
     return 200, {"ok": True, "destination": destinations.describe(dest)}
 
 
 def _destination_update_sync(owner: str, dest_id: str, body: Any) -> tuple[int, Any]:
     if not isinstance(body, dict):
         return 400, {"error": "Expected a JSON object"}
-    clear = body.get("clear")
-    clear_list: list = clear if isinstance(clear, list) else []
-    values = body.get("values")
     try:
+        name = body.get("name") if "name" in body else None
+        if name is not None and not isinstance(name, str):
+            raise ValueError("name must be a string")
         dest, _changed = destinations.update_destination(
             dest_id, owner=owner,
-            name=body.get("name") if "name" in body else None,
-            enabled=body.get("enabled") if "enabled" in body else None,
-            share_credentials=(body.get("share_credentials")
-                               if "share_credentials" in body else None),
-            use_shared_credentials=(body.get("use_shared_credentials")
-                                    if "use_shared_credentials" in body else None),
-            values=values if isinstance(values, dict) else {},
-            clear=clear_list,
-            confirm_borrowers=bool(body.get("confirm_borrowers", False)))
+            name=name,
+            enabled=_body_bool(body, "enabled"),
+            share_credentials=_body_bool(body, "share_credentials"),
+            use_shared_credentials=_body_bool(body, "use_shared_credentials"),
+            values=_body_values(body),
+            clear=_body_clear(body),
+            confirm_borrowers=_body_bool(body, "confirm_borrowers", False) is True)
     except destinations.DestinationError as e:
         return _destinations_error(e)
+    except ValueError as e:
+        return 400, {"error": str(e)}
     return 200, {"ok": True, "destination": destinations.describe(dest)}
 
 
@@ -587,20 +625,16 @@ def _destination_delete_sync(owner: str, dest_id: str, confirm: bool) -> tuple[i
 
 
 def _destination_test_sync(owner: str, dest_id: str) -> tuple[int, Any]:
-    data = destinations._load()
-    dest = next((d for d in data["destinations"]
-                 if d.id == dest_id and d.owner == owner), None)
+    dest = destinations.get_destination(dest_id, owner)
     if dest is None:
         return 404, {"error": "Destination not found"}
-    view = destinations.describe(dest, data=data)
+    view = destinations.describe(dest)
     if not view["available"]:
         return 403, {"error": "channel_disabled", "channel": dest.transport}
     if not view["configured"]:
         return 400, {"ok": False,
                      "message": view.get("reason") or "Fill in this destination's settings first."}
-    n = notify.Notification(event="test", printer_id="",
-                            title="Spooler — test notification",
-                            body="If you can read this, this channel works.")
+    n = notify.test_notification()
     try:
         notifiers.send_destination(dest, n)
     except notifiers.NotifierError as e:
@@ -1200,7 +1234,10 @@ async def notification_settings_get(request: Request) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    return _json(await asyncio.to_thread(_notification_settings_get_sync))
+    try:
+        return _json(await asyncio.to_thread(_notification_settings_get_sync))
+    except destinations.DestinationConflict as e:
+        return _json(_destination_error_payload(e), 409)
 
 
 @router.post("/api/notification-settings", response_model=OkResponse,
@@ -1442,8 +1479,12 @@ async def destination_delete(request: Request, destination_id: str) -> Response:
             body = json.loads(raw)
         except ValueError:
             return _json({"error": "Bad request"}, 400)
-        if isinstance(body, dict) and body.get("confirm_borrowers") is True:
-            confirm = True
+        if not isinstance(body, dict):
+            return _json({"error": "Expected a JSON object"}, 400)
+        try:
+            confirm = _body_bool(body, "confirm_borrowers", confirm) is True
+        except ValueError as e:
+            return _json({"error": str(e)}, 400)
     status, data = await asyncio.to_thread(
         _destination_delete_sync, "", destination_id, confirm)
     return _json(data, status)
@@ -2200,7 +2241,11 @@ async def integration_channel_test(request: Request, channel: str) -> Response:
     err = _check_auth(request)
     if err is not None:
         return err
-    if channel_settings.channel_meta(channel) is None:
+    try:
+        meta = channel_settings.channel_meta(channel)
+    except destinations.DestinationConflict as e:
+        return _json(_destination_error_payload(e), 409)
+    if meta is None:
         return _json({"error": "Not found"}, 404)
     if not await asyncio.to_thread(
             auth.has_permission, _AuthRequest(request), "settings.manage"):
@@ -2208,7 +2253,10 @@ async def integration_channel_test(request: Request, channel: str) -> Response:
     _, err = await _read_limited_body(request)
     if err is not None:
         return err
-    status, data = await asyncio.to_thread(_test_notifier_sync, channel)
+    try:
+        status, data = await asyncio.to_thread(_test_notifier_sync, channel)
+    except destinations.DestinationConflict as e:
+        return _json(_destination_error_payload(e), 409)
     return _json(data, status)
 
 

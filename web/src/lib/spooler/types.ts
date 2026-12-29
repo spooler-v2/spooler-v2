@@ -2221,6 +2221,11 @@ export interface components {
       /** Commands Destination Id */
       commands_destination_id?: string | null;
       /**
+       * Destination Count
+       * @default 0
+       */
+      destination_count?: number;
+      /**
        * Enabled
        * @default true
        */
