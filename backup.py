@@ -78,6 +78,7 @@ BACKUP_FILES = [
     "notification_channels.json",
     "notification_plugins.json",  # plugin notification consent (#144 §8)
     "channel-migration.json",     # one-time legacy notification channel import marker
+    "notification-destinations.json",  # core-owned shared/personal destinations (encrypted secrets)
     "vapid_keys.json",
     "auth.json",
     "api_tokens.json",
@@ -647,8 +648,9 @@ def restore_from_zip(zip_path: Path) -> dict:
                 # encrypted secrets.json but not instance.key. Leave no current
                 # key behind to decrypt them: every secret must be set again.
                 if (PLUGIN_INSTANCE_KEY not in names
-                        and any(_plugin_data_name(n) and n.split("/")[2:3] in (
-                            ["secrets.json"], ["channels.json"]) for n in names)):
+                        and ("notification-destinations.json" in names
+                             or any(_plugin_data_name(n) and n.split("/")[2:3] in (
+                                 ["secrets.json"], ["channels.json"]) for n in names))):
                     key = DATA_DIR / PLUGIN_INSTANCE_KEY
                     if key.exists():
                         moved = rollback_dir / PLUGIN_INSTANCE_KEY

@@ -347,7 +347,12 @@ def _user_channels(n: Notification) -> list:
             continue
         if not push._may_receive(user, key, n.printer_id, shared):
             continue
-        out += [(f"{user}/{name}", name, user) for name, _settings in user_channels.active(user)]
+        seen: set[str] = set()
+        for name, _settings in user_channels.active(user):
+            if name in seen:
+                continue
+            seen.add(name)
+            out.append((f"{user}/{name}", name, user))
     return out
 
 
@@ -376,8 +381,12 @@ def notify_user(user: str, n: Notification) -> bool:
     n.only_user = user
     channels: list = ["webpush"] if "webpush" in notifiers.active_channels() else []
     if users.has_permission(user, user_channels.PERMISSION):
-        channels += [(f"{user}/{name}", name, user)
-                     for name, _settings in user_channels.active(user)]
+        seen: set[str] = set()
+        for name, _settings in user_channels.active(user):
+            if name in seen:
+                continue
+            seen.add(name)
+            channels.append((f"{user}/{name}", name, user))
     if not channels:
         return False
     log.info(f"[Notify] {n.event} -> {user}")
@@ -390,7 +399,18 @@ def send_test(channel: str, user: str | None = None) -> None:
     caller can report success or the readable failure. Ignores event settings."""
     n = Notification(event="test", printer_id="", title="Spooler — test notification",
                      body="If you can read this, this channel works.")
-    notifiers.send(channel, n, user=user)
+    if channel in notifiers.CHANNELS:
+        notifiers.send(channel, n, user=user)
+        return
+    from . import destinations
+    try:
+        dest = (destinations.single_personal(user, channel) if user
+                else destinations.single_shared(channel))
+    except destinations.DestinationConflict as e:
+        raise notifiers.NotifierError(str(e)) from None
+    if dest is None:
+        raise notifiers.NotifierError("Fill in the channel's settings first.")
+    notifiers.send_destination(dest, n, host_obj=None)
 
 
 def reset_spam_guard() -> None:

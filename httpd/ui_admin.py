@@ -33,7 +33,11 @@ from api_models import (
     MyChannelTestResponse, MyChannelUpdateRequest, MyChannelUpdateResponse,
     MyChannelsResponse, MyNotifications, MyNotificationsUpdate,
     NotificationChannelUpdateRequest, NotificationChannelUpdateResponse,
-    NotificationSettings,
+    NotificationDestinationCreateRequest, NotificationDestinationDeleteResponse,
+    NotificationDestinationResponse, NotificationDestinationTestResponse,
+    NotificationDestinationUpdateRequest, NotificationDestinationsResponse,
+    NotificationSettings, NotificationTransport, NotificationTransportUpdateRequest,
+    NotificationTransportsResponse,
     OkResponse, OnboardingStatus, OnboardingUpdateRequest, PluginActionRequest,
     PluginActionResult, PluginEnablePatchRequest, PluginInstallPreview,
     PluginInstallResult, PluginListResponse,
@@ -58,7 +62,7 @@ from httpd import common as http_common
 import job_queue
 import me
 import notify
-from notify import channel_settings
+from notify import channel_settings, destinations
 import onboarding
 import persistence
 import plugins.host as plugin_host
@@ -416,7 +420,10 @@ def _my_channels_get_sync(view: _AuthRequest) -> tuple[int, Any]:
     user, status, error = _my_channels_user_sync(view)
     if user is None:
         return status, error
-    return 200, {"channels": user_channels.describe(user)}
+    try:
+        return 200, {"channels": user_channels.describe(user)}
+    except destinations.DestinationConflict as e:
+        return 409, {"error": str(e)}
 
 
 def _my_channels_update_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int, Any]:
@@ -431,11 +438,17 @@ def _my_channels_update_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int
         enabled = body.get("enabled")
         user_channels.update(user, str(body.get("channel", "")),
                              None if enabled is None else bool(enabled), values, clear)
+    except destinations.DestinationConflict as e:
+        return 409, {"error": str(e)}
     except ValueError as e:
         return 400, {"error": str(e)}
     except Exception:
         return 400, {"error": "Bad request"}
-    return 200, {"ok": True, "channels": user_channels.describe(user)}
+    try:
+        channels = user_channels.describe(user)
+    except destinations.DestinationConflict as e:
+        return 409, {"error": str(e)}
+    return 200, {"ok": True, "channels": channels}
 
 
 def _my_channel_test_sync(channel: str, view: _AuthRequest) -> tuple[int, Any]:
@@ -454,6 +467,8 @@ def _my_channel_test_sync(channel: str, view: _AuthRequest) -> tuple[int, Any]:
         return 400, {"ok": False, "message": message}
     try:
         notify.send_test(channel, user=user)
+    except destinations.DestinationConflict as e:
+        return 409, {"error": str(e)}
     except notifiers.NotifierError as e:
         return 502, {"ok": False, "message": str(e)}
     except Exception as e:
@@ -465,14 +480,135 @@ def _my_channel_test_sync(channel: str, view: _AuthRequest) -> tuple[int, Any]:
 def _shared_channel_update_sync(channel: str, values: dict, clear: list) -> tuple[int, Any]:
     try:
         changed = channel_settings.update_shared_channel(channel, values, clear)
+    except destinations.DestinationConflict as e:
+        return 409, _destination_error_payload(e)
     except channel_settings.ChannelSettingsError as e:
         return 400, {"error": str(e)}
     except plugin_data.PluginDataError as e:
         return 400, {"error": str(e)}
     except plugin_manifest.PluginError as e:
         return 400, {"error": str(e)}
-    view = channel_settings.describe_shared_channel(channel)
+    try:
+        view = channel_settings.describe_shared_channel(channel)
+    except destinations.DestinationConflict as e:
+        return 409, _destination_error_payload(e)
     return 200, {"ok": True, "changed": changed, "channel": view}
+
+
+def _destination_error_payload(e: Exception) -> dict:
+    out: dict[str, Any] = {"error": str(e)}
+    if isinstance(e, destinations.DestinationConflict):
+        if e.borrowers:
+            out["borrowers"] = e.borrowers
+        if e.commands:
+            out["commands"] = e.commands
+    return out
+
+
+def _destinations_error(e: Exception) -> tuple[int, dict]:
+    if isinstance(e, destinations.DestinationConflict):
+        return 409, _destination_error_payload(e)
+    if isinstance(e, destinations.DestinationNotFound):
+        return 404, {"error": str(e)}
+    return 400, {"error": str(e)}
+
+
+def _transports_get_sync() -> dict:
+    return {"transports": destinations.transport_catalog()}
+
+
+def _transport_update_sync(transport: str, body: Any) -> tuple[int, Any]:
+    if not isinstance(body, dict) or "commands_destination_id" not in body:
+        return 400, {"error": 'Expected {"commands_destination_id": id or null}'}
+    if set(body) != {"commands_destination_id"}:
+        return 400, {"error": "Only commands_destination_id can be changed here."}
+    value = body.get("commands_destination_id")
+    if value is not None and not isinstance(value, str):
+        return 400, {"error": "commands_destination_id must be a string or null"}
+    try:
+        destinations.set_commands_destination(transport, value or None)
+    except destinations.DestinationError as e:
+        return _destinations_error(e)
+    meta = destinations.transport_meta(transport)
+    if meta is None:
+        return 404, {"error": "Transport not found"}
+    return 200, meta
+
+
+def _destinations_get_sync(owner: str = "") -> dict:
+    return {"destinations": destinations.list_destinations(owner)}
+
+
+def _destination_create_sync(owner: str, body: Any) -> tuple[int, Any]:
+    if not isinstance(body, dict):
+        return 400, {"error": "Expected a JSON object"}
+    try:
+        dest, _changed = destinations.create_destination(
+            str(body.get("transport", "")), str(body.get("name", "")),
+            owner=owner, enabled=bool(body.get("enabled", True)),
+            share_credentials=bool(body.get("share_credentials", False)),
+            use_shared_credentials=bool(body.get("use_shared_credentials", False)),
+            values=body.get("values") if isinstance(body.get("values"), dict) else {})
+    except destinations.DestinationError as e:
+        return _destinations_error(e)
+    return 200, {"ok": True, "destination": destinations.describe(dest)}
+
+
+def _destination_update_sync(owner: str, dest_id: str, body: Any) -> tuple[int, Any]:
+    if not isinstance(body, dict):
+        return 400, {"error": "Expected a JSON object"}
+    clear = body.get("clear")
+    clear_list: list = clear if isinstance(clear, list) else []
+    values = body.get("values")
+    try:
+        dest, _changed = destinations.update_destination(
+            dest_id, owner=owner,
+            name=body.get("name") if "name" in body else None,
+            enabled=body.get("enabled") if "enabled" in body else None,
+            share_credentials=(body.get("share_credentials")
+                               if "share_credentials" in body else None),
+            use_shared_credentials=(body.get("use_shared_credentials")
+                                    if "use_shared_credentials" in body else None),
+            values=values if isinstance(values, dict) else {},
+            clear=clear_list,
+            confirm_borrowers=bool(body.get("confirm_borrowers", False)))
+    except destinations.DestinationError as e:
+        return _destinations_error(e)
+    return 200, {"ok": True, "destination": destinations.describe(dest)}
+
+
+def _destination_delete_sync(owner: str, dest_id: str, confirm: bool) -> tuple[int, Any]:
+    try:
+        result = destinations.delete_destination(
+            dest_id, owner=owner, confirm_borrowers=confirm)
+    except destinations.DestinationError as e:
+        return _destinations_error(e)
+    return 200, result
+
+
+def _destination_test_sync(owner: str, dest_id: str) -> tuple[int, Any]:
+    data = destinations._load()
+    dest = next((d for d in data["destinations"]
+                 if d.id == dest_id and d.owner == owner), None)
+    if dest is None:
+        return 404, {"error": "Destination not found"}
+    view = destinations.describe(dest, data=data)
+    if not view["available"]:
+        return 403, {"error": "channel_disabled", "channel": dest.transport}
+    if not view["configured"]:
+        return 400, {"ok": False,
+                     "message": view.get("reason") or "Fill in this destination's settings first."}
+    n = notify.Notification(event="test", printer_id="",
+                            title="Spooler — test notification",
+                            body="If you can read this, this channel works.")
+    try:
+        notifiers.send_destination(dest, n)
+    except notifiers.NotifierError as e:
+        return 502, {"ok": False, "message": str(e)}
+    except Exception as e:
+        return 502, {"ok": False,
+                     "message": diagnostics.redact(f"{type(e).__name__}: {e}")}
+    return 200, {"ok": True, "message": "Sent. Check your " + dest.transport + "."}
 
 
 def _push_test_sync(owner: str) -> tuple[int, Any]:
@@ -1203,6 +1339,217 @@ async def my_channel_test(request: Request, channel: str) -> Response:
         return err
     status, data = await asyncio.to_thread(
         _my_channel_test_sync, channel, _AuthRequest(request))
+    return _json(data, status)
+
+
+@router.get("/api/transports", response_model=NotificationTransportsResponse,
+            tags=["notifications"], summary="Notification transport catalog",
+            responses=ERROR_RESPONSES)
+async def notification_transports(request: Request) -> Response:
+    err = _check_auth(request)
+    if err is not None:
+        return err
+    return _json(await asyncio.to_thread(_transports_get_sync))
+
+
+@router.patch("/api/transports/{transport}", response_model=NotificationTransport,
+              tags=["notifications"], summary="Configure a notification transport",
+              openapi_extra=_request_body(NotificationTransportUpdateRequest, required=True),
+              responses=ERROR_RESPONSES)
+async def notification_transport_patch(request: Request, transport: str) -> Response:
+    err = await _require(request, "settings.manage")
+    if err is not None:
+        return err
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    body, err = await _json_body(request)
+    if err is not None:
+        return err
+    status, data = await asyncio.to_thread(_transport_update_sync, transport, body)
+    return _json(data, status)
+
+
+@router.get("/api/destinations", response_model=NotificationDestinationsResponse,
+            tags=["notifications"], summary="Shared notification destinations",
+            responses=ERROR_RESPONSES)
+async def destinations_get(request: Request) -> Response:
+    err = await _require(request, "settings.manage")
+    if err is not None:
+        return err
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    return _json(await asyncio.to_thread(_destinations_get_sync))
+
+
+@router.post("/api/destinations", response_model=NotificationDestinationResponse,
+             tags=["notifications"], summary="Create a shared notification destination",
+             openapi_extra=_request_body(NotificationDestinationCreateRequest, required=True),
+             responses=ERROR_RESPONSES)
+async def destination_create(request: Request) -> Response:
+    err = await _require(request, "settings.manage")
+    if err is not None:
+        return err
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    body, err = await _json_body(request)
+    if err is not None:
+        return err
+    status, data = await asyncio.to_thread(_destination_create_sync, "", body)
+    return _json(data, status)
+
+
+@router.patch("/api/destinations/{destination_id}",
+              response_model=NotificationDestinationResponse,
+              tags=["notifications"], summary="Change a shared notification destination",
+              openapi_extra=_request_body(NotificationDestinationUpdateRequest),
+              responses=ERROR_RESPONSES)
+async def destination_update(request: Request, destination_id: str) -> Response:
+    err = await _require(request, "settings.manage")
+    if err is not None:
+        return err
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    body, err = await _json_body(request)
+    if err is not None:
+        return err
+    status, data = await asyncio.to_thread(
+        _destination_update_sync, "", destination_id, body)
+    return _json(data, status)
+
+
+@router.delete("/api/destinations/{destination_id}",
+               response_model=NotificationDestinationDeleteResponse,
+               tags=["notifications"], summary="Delete a shared notification destination",
+               responses=ERROR_RESPONSES)
+async def destination_delete(request: Request, destination_id: str) -> Response:
+    err = await _require(request, "settings.manage")
+    if err is not None:
+        return err
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    query = _query(request)
+    confirm = _first(query, "confirm_borrowers", "0").lower() in ("1", "true", "yes")
+    raw, err = await _read_limited_body(request)
+    if err is not None:
+        return err
+    if raw:
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            return _json({"error": "Bad request"}, 400)
+        if isinstance(body, dict) and body.get("confirm_borrowers") is True:
+            confirm = True
+    status, data = await asyncio.to_thread(
+        _destination_delete_sync, "", destination_id, confirm)
+    return _json(data, status)
+
+
+@router.post("/api/destinations/{destination_id}/test",
+             response_model=NotificationDestinationTestResponse,
+             tags=["notifications"], summary="Send a test through a shared destination",
+             responses=ERROR_RESPONSES)
+async def destination_test(request: Request, destination_id: str) -> Response:
+    err = await _require(request, "settings.manage")
+    if err is not None:
+        return err
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    status, data = await asyncio.to_thread(
+        _destination_test_sync, "", destination_id)
+    return _json(data, status)
+
+
+@router.get("/api/my-destinations", response_model=NotificationDestinationsResponse,
+            tags=["notifications"], summary="The signed-in user's destinations",
+            responses=ERROR_RESPONSES)
+async def my_destinations_get(request: Request) -> Response:
+    user, status, error = await asyncio.to_thread(
+        _my_channels_user_sync, _AuthRequest(request))
+    if user is None:
+        return _json(error, status)
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    return _json(await asyncio.to_thread(_destinations_get_sync, user))
+
+
+@router.post("/api/my-destinations", response_model=NotificationDestinationResponse,
+             tags=["notifications"], summary="Create one of your notification destinations",
+             openapi_extra=_request_body(NotificationDestinationCreateRequest, required=True),
+             responses=ERROR_RESPONSES)
+async def my_destination_create(request: Request) -> Response:
+    user, status, error = await asyncio.to_thread(
+        _my_channels_user_sync, _AuthRequest(request))
+    if user is None:
+        return _json(error, status)
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    body, err = await _json_body(request)
+    if err is not None:
+        return err
+    status, data = await asyncio.to_thread(_destination_create_sync, user, body)
+    return _json(data, status)
+
+
+@router.patch("/api/my-destinations/{destination_id}",
+              response_model=NotificationDestinationResponse,
+              tags=["notifications"], summary="Change one of your notification destinations",
+              openapi_extra=_request_body(NotificationDestinationUpdateRequest),
+              responses=ERROR_RESPONSES)
+async def my_destination_update(request: Request, destination_id: str) -> Response:
+    user, status, error = await asyncio.to_thread(
+        _my_channels_user_sync, _AuthRequest(request))
+    if user is None:
+        return _json(error, status)
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    body, err = await _json_body(request)
+    if err is not None:
+        return err
+    status, data = await asyncio.to_thread(
+        _destination_update_sync, user, destination_id, body)
+    return _json(data, status)
+
+
+@router.delete("/api/my-destinations/{destination_id}",
+               response_model=NotificationDestinationDeleteResponse,
+               tags=["notifications"], summary="Delete one of your notification destinations",
+               responses=ERROR_RESPONSES)
+async def my_destination_delete(request: Request, destination_id: str) -> Response:
+    user, status, error = await asyncio.to_thread(
+        _my_channels_user_sync, _AuthRequest(request))
+    if user is None:
+        return _json(error, status)
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    status, data = await asyncio.to_thread(
+        _destination_delete_sync, user, destination_id, False)
+    return _json(data, status)
+
+
+@router.post("/api/my-destinations/{destination_id}/test",
+             response_model=NotificationDestinationTestResponse,
+             tags=["notifications"], summary="Send a test through one of your destinations",
+             responses=ERROR_RESPONSES)
+async def my_destination_test(request: Request, destination_id: str) -> Response:
+    user, status, error = await asyncio.to_thread(
+        _my_channels_user_sync, _AuthRequest(request))
+    if user is None:
+        return _json(error, status)
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    status, data = await asyncio.to_thread(
+        _destination_test_sync, user, destination_id)
     return _json(data, status)
 
 
