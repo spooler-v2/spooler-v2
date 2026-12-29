@@ -85,6 +85,27 @@ def test_a_present_but_broken_users_file_is_never_treated_as_blank(raw, caplog):
     assert path.read_text() == raw
 
 
+def test_an_invalid_utf8_users_file_is_refused(caplog):
+    path = persistence.DATA_DIR / "users.json"
+    raw = b"\xff\xfe{not utf-8"
+    path.write_bytes(raw)
+    with caplog.at_level(logging.ERROR, logger="users"), pytest.raises(users.UsersFileError):
+        users.any_users()
+    assert path.read_bytes() == raw
+    users.ensure_initialised()
+    assert path.read_bytes() == raw
+    assert str(path) in caplog.text
+
+
+def test_reset_admin_cli_refuses_an_invalid_utf8_file_without_a_traceback():
+    path = persistence.DATA_DIR / "users.json"
+    raw = b"\xff\xfe{not utf-8"
+    path.write_bytes(raw)
+    rc, out, err, calls = _run_cli(["--reset-admin", "boss"], ["newsecret1", "newsecret1"])
+    assert rc == 1 and out == "" and err.startswith("Error:") and "Traceback" not in err
+    assert path.read_bytes() == raw
+
+
 def test_an_unreadable_users_file_refuses_and_logs(monkeypatch, caplog):
     path = persistence.DATA_DIR / "users.json"
     path.write_text(json.dumps({"users": {}, "roles": {}}))

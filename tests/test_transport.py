@@ -141,6 +141,21 @@ async def test_an_unreadable_users_file_blocks_setup_and_login(client, monkeypat
     assert real_read(path) == json.dumps({"users": {}, "roles": {}})
 
 
+async def test_login_off_ignores_a_broken_users_file(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    auth._sessions.clear()
+    path = persistence.DATA_DIR / "users.json"
+    path.write_text("{broken")
+    r = await client.get("/api/me")
+    assert r.status_code == 200
+    assert r.json()["permissions"]
+    r2 = await client.get("/api/auth-status")
+    assert r2.status_code == 200
+    status = r2.json()
+    assert status["spoolman_url"] and status["permissions"] and status["role"] == users.ADMIN_ROLE
+    assert path.read_text() == "{broken"
+
+
 async def test_setup_still_works_when_the_users_file_is_missing(client, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()

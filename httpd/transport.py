@@ -213,11 +213,16 @@ def _text_field(body: dict, key: str) -> str | None:
 # ── auth and public native routes ──────────────────────────────────────────
 
 def _auth_status(request: Request) -> Response:
+    users_error: str | None = None
     try:
         has_users = users.any_users()
     except users.UsersFileError as e:
-        return _response_json({"setup_required": False, "users_error": str(e)})
-    resp: dict[str, object] = {"setup_required": not has_users}
+        has_users = None
+        users_error = str(e)
+    resp: dict[str, object] = {"setup_required": False if users_error else not has_users}
+    if users_error and auth.AUTH_ENABLED:
+        resp["users_error"] = users_error
+        return _response_json(resp)
     if _auth_ok(request):
         resp["spoolman_url"] = spoolman_ui_url()
         user = auth.current_user(request)
@@ -229,6 +234,8 @@ def _auth_status(request: Request) -> Response:
         else:
             resp["permissions"] = list(users.PERMISSION_KEYS)
             resp["role"] = users.ADMIN_ROLE
+    if users_error:
+        resp["users_error"] = users_error
     return _response_json(resp)
 
 

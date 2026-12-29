@@ -131,8 +131,8 @@ def _load() -> dict:
         raw = path.read_text()
     except FileNotFoundError:
         return _blank()
-    except OSError as e:
-        log.error("[Auth] Could not read %s: %s. Check the file's owner and permissions; "
+    except (OSError, UnicodeDecodeError) as e:
+        log.error("[Auth] Could not read %s: %s. Check the file's encoding, owner and permissions; "
                   "setup and sign-in are blocked until it is fixed.", path, e)
         raise UsersFileError("The users file could not be read. Check Spooler's logs.") from e
     try:
@@ -430,18 +430,13 @@ def set_password(username: str, password: str) -> None:
 
 def _load_for_recovery() -> dict:
     """Read users.json strictly so recovery never overwrites a corrupt file."""
-    path = _file()
+    if not _file().exists():
+        raise ValueError("Could not read users.json: the file is missing.")
     try:
-        raw = path.read_text()
-    except OSError as e:
-        raise ValueError(f"Could not read users.json: {e}") from e
-    try:
-        data = json.loads(raw)
-    except ValueError as e:
-        raise ValueError("users.json is not valid JSON; not changing it.") from e
-    if not isinstance(data, dict) or not isinstance(data.get("users"), dict) or not isinstance(data.get("roles"), dict):
-        raise ValueError("users.json is not in the expected format; not changing it.")
-    return data
+        return _load()
+    except UsersFileError as e:
+        raise ValueError("users.json could not be read, is not valid JSON, or is not in the "
+                         "expected format; not changing it.") from e
 
 
 def reset_admin_password(username: str, password: str) -> bool:
