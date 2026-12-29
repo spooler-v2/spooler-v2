@@ -5,8 +5,8 @@ const PAGES = [
 	'/', '/queue', '/requests', '/spools', '/stats', '/service', '/me', '/settings',
 	'/settings/account', '/settings/api', '/settings/appearance', '/settings/backup', '/settings/buttons',
 	'/settings/camera', '/settings/features', '/settings/integrations', '/settings/mqtt',
-	'/settings/notifications', '/settings/password', '/settings/printers',
-	'/settings/server', '/settings/slicer', '/settings/spoolman', '/settings/users'
+	'/settings/notifications', '/settings/password', '/settings/plugins', '/settings/printers',
+	'/settings/server', '/settings/shared-destinations', '/settings/slicer', '/settings/spoolman', '/settings/users'
 ];
 
 for (const user of ['boss', 'emma']) {
@@ -110,7 +110,7 @@ test.describe('plugin slots', () => {
 
 test('a user without the permission gets "no access" on admin pages and does not see them in Settings', async ({ page }) => {
 	await signIn(page, 'emma');
-	for (const path of ['/settings/users', '/settings/api', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features', '/settings/server']) {
+	for (const path of ['/settings/users', '/settings/api', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features', '/settings/server', '/settings/shared-destinations', '/settings/plugins']) {
 		await page.goto(path);
 		await expect(page.getByText("You don't have access to this page")).toBeVisible();
 	}
@@ -165,10 +165,54 @@ test('Notifications lays out destinations and events flat, without accordions', 
 	await page.goto('/settings/notifications');
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
-	await expect(page.getByText('Shared channels', { exact: true })).toBeVisible();
+	await expect(page.getByText('My destinations', { exact: true })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
 	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toBeVisible();
 	await expect(page.locator('main details')).toHaveCount(0);
+});
+
+test('Shared destinations edits destinations and shared events', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/shared-destinations');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('heading', { name: 'Shared destinations', exact: true })).toBeVisible();
+	await expect(page.getByText('Destinations', { exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Shared events', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+	await expect(page.locator('main details')).toHaveCount(0);
+	// Adding a destination opens its field card; saving its topic works.
+	await page.getByRole('button', { name: 'Add destination' }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Transport').selectOption('ntfy');
+	await dialog.getByLabel('Name').fill('E2E ntfy');
+	await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.getByText('E2E ntfy', { exact: true })).toBeVisible();
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'E2E ntfy' }).first();
+	await card.getByLabel('ntfy topic', { exact: true }).fill('e2e-topic');
+	await card.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await card.getByRole('button', { name: 'Delete', exact: true }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(page.getByText('E2E ntfy', { exact: true })).toHaveCount(0);
+});
+
+test('Notifications edits a personal destination', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'Add destination' }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Transport').selectOption('ntfy');
+	await dialog.getByLabel('Name').fill('E2E personal');
+	await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.getByText('E2E personal', { exact: true })).toBeVisible();
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'E2E personal' }).first();
+	await card.getByLabel('Your ntfy topic', { exact: true }).fill('personal-topic');
+	await card.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await card.getByRole('button', { name: 'Delete', exact: true }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(page.getByText('E2E personal', { exact: true })).toHaveCount(0);
 });
 
 test('Notifications hides an empty Devices section', async ({ page, browser }) => {
@@ -179,7 +223,7 @@ test('Notifications hides an empty Devices section', async ({ page, browser }) =
 		await signIn(emma, 'emma');
 		await emma.goto('/settings/notifications');
 		await emma.waitForLoadState('networkidle');
-		await expect(emma.getByRole('heading', { name: 'Devices', exact: true })).toHaveCount(0);
+		await expect(emma.getByRole('heading', { name: 'My destinations', exact: true })).toHaveCount(0);
 		await expect(emma.getByText('No devices get push notifications for you yet.')).toHaveCount(0);
 	} finally {
 		await emma.context().close();
@@ -374,7 +418,7 @@ test.describe('at 360 px no control is cut off', () => {
 
 	test('on the integration pages, Optional modules and Server', async ({ page }) => {
 		await signIn(page, 'boss');
-		for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/features', '/settings/server']) {
+		for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/shared-destinations', '/settings/features', '/settings/server']) {
 			await page.goto(path);
 			await page.waitForLoadState('networkidle');
 			for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));
@@ -411,7 +455,7 @@ test.describe('at 360 px no control is cut off', () => {
 
 test('every switch in Settings has a name', async ({ page }) => {
 	await signIn(page, 'boss');
-	for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/features', '/settings/server', '/settings/printers', '/settings/buttons', '/settings/backup']) {
+	for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/shared-destinations', '/settings/features', '/settings/server', '/settings/printers', '/settings/buttons', '/settings/backup']) {
 		await page.goto(path);
 		await page.waitForLoadState('networkidle');
 		for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));
