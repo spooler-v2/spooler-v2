@@ -471,6 +471,26 @@ def test_legacy_shims_do_not_force_borrowing_or_sharing_before_configured(
     assert destinations.resolve(own)[0]["token"] == "111:shared-token"
 
 
+def test_shared_events_work_with_multiple_shared_destinations(bundled_channel_host, login):
+    boss = login["boss"]
+    for name in ("One", "Two"):
+        status, _ = _create(boss, "ntfy", name, values={"topic": name.lower()})
+        assert status == 200
+    assert _call("GET", "/api/notification-settings", boss)[0] == 409
+    status, data = _call("GET", "/api/shared-notifications", boss)
+    assert status == 200 and "finished" in data["events"]
+    status, _ = _call("POST", "/api/shared-notifications", boss, {
+        "events": {"finished": {"enabled": True, "image": True},
+                   "layer": {"enabled": True, "layer": 12}}})
+    assert status == 200
+    status, data = _call("GET", "/api/shared-notifications", boss)
+    assert data["events"]["finished"] == {"enabled": True, "image": True}
+    assert data["events"]["layer"] == {"enabled": True, "layer": 12}
+    # Personal events remain independent of the shared choices.
+    status, mine = _call("GET", "/api/my-notifications", boss)
+    assert status == 200
+
+
 def test_telegram_commands_destination_is_explicit_and_delete_clears_it(
         bundled_channel_host, login):
     boss = login["boss"]

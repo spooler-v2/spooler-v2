@@ -37,7 +37,7 @@ from api_models import (
     NotificationDestinationResponse, NotificationDestinationTestResponse,
     NotificationDestinationUpdateRequest, NotificationDestinationsResponse,
     NotificationSettings, NotificationTransport, NotificationTransportUpdateRequest,
-    NotificationTransportsResponse,
+    NotificationTransportsResponse, SharedNotifications, SharedNotificationsUpdate,
     OkResponse, OnboardingStatus, OnboardingUpdateRequest, PluginActionRequest,
     PluginActionResult, PluginEnablePatchRequest, PluginInstallPreview,
     PluginInstallResult, PluginListResponse,
@@ -371,6 +371,35 @@ def _save_notification_settings_sync(body: dict) -> None:
 def _plugin_notification_events_sync(user: str | None = None) -> set[str]:
     return {t["event"] for p in plugin_host.host.notify_metadata(user=user)
             for t in p["templates"]}
+
+
+def _shared_notifications_sync() -> dict:
+    return {
+        "events": dict(push.load_notif_settings()),
+        "plugin_notifications": plugin_host.host.notify_metadata(shared=True),
+    }
+
+
+def _shared_notifications_set_sync(body: Any) -> tuple[int, Any]:
+    if not isinstance(body, dict) or not isinstance(body.get("events"), dict):
+        return 400, {"error": 'Expected {"events": {...}}'}
+    valid = set(notify.EVENT_SETTING.values()) | _plugin_notification_events_sync()
+    current = push.load_notif_settings()
+    events = dict(current)
+    for key, value in body["events"].items():
+        if key not in valid or not isinstance(value, dict):
+            continue
+        entry = dict(current.get(key) or {})
+        if "enabled" in value:
+            entry["enabled"] = bool(value["enabled"])
+        if "image" in value:
+            entry["image"] = bool(value["image"])
+        for param in ("threshold", "minutes", "layer"):
+            if param in value and isinstance(value[param], (int, float)) and not isinstance(value[param], bool):
+                entry[param] = value[param]
+        events[key] = entry
+    push.save_notif_settings(events)
+    return 200, {"ok": True}
 
 
 def _my_notifications_sync(user: str) -> dict:
@@ -1261,6 +1290,37 @@ async def notification_settings_post(request: Request) -> Response:
         return _json({"error": "Expected a JSON object"}, 400)
     await asyncio.to_thread(_save_notification_settings_sync, body)
     return _json({"ok": True})
+
+
+@router.get("/api/shared-notifications", response_model=SharedNotifications,
+            tags=["notifications"], summary="Shared notification event settings",
+            responses=ERROR_RESPONSES)
+async def shared_notifications_get(request: Request) -> Response:
+    err = await _require(request, "settings.manage")
+    if err is not None:
+        return err
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    return _json(await asyncio.to_thread(_shared_notifications_sync))
+
+
+@router.post("/api/shared-notifications", response_model=OkResponse,
+             tags=["notifications"], summary="Save shared notification event settings",
+             openapi_extra=_request_body(SharedNotificationsUpdate, required=True),
+             responses=ERROR_RESPONSES)
+async def shared_notifications_post(request: Request) -> Response:
+    err = await _require(request, "settings.manage")
+    if err is not None:
+        return err
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    body, err = await _json_body(request)
+    if err is not None:
+        return err
+    status, data = await asyncio.to_thread(_shared_notifications_set_sync, body)
+    return _json(data, status)
 
 
 @router.get("/api/my-notifications", response_model=MyNotifications,

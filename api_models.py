@@ -865,6 +865,15 @@ class MyNotifications(BaseModel):
     plugin_notifications: list[PluginNotify]
 
 
+class SharedNotifications(BaseModel):
+    events: dict[str, Any]
+    plugin_notifications: list[PluginNotify]
+
+
+class SharedNotificationsUpdate(BaseModel):
+    events: dict[str, Any]
+
+
 class MyNotificationsUpdate(BaseModel):
     events: dict[str, bool] | None = None
 
