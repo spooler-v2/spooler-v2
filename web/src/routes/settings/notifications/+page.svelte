@@ -644,20 +644,22 @@
 					<Card.Root class="gap-0 divide-y py-0">
 						{#each g.events.filter(allowed) as e (e.key)}
 							{#if s[e.key]}
-								<div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+								<div class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-2">
 									<div class="min-w-0 flex-1">
 										<div class="text-sm font-medium">{e.label}</div>
 										<div class="text-muted-foreground text-xs">{e.desc}</div>
 									</div>
-									{#if admin && e.param}
-										<label class="text-muted-foreground flex items-center gap-2 text-xs">{e.param.label}
-											<Input type="number" class="h-8 w-24" min={e.param.min} max={e.param.max} value={s[e.key][e.param.name] as number}
-												oninput={(ev) => (s[e.key][e.param!.name] = parseFloat(ev.currentTarget.value) || e.param!.def)} /></label>
-									{/if}
-									{#if admin && e.image}
-										<label class="text-muted-foreground flex items-center gap-2 text-xs"><Checkbox bind:checked={s[e.key].image as boolean} /><Camera class="size-3.5" />Include photo</label>
-									{/if}
-									<Switch bind:checked={s[e.key].enabled} aria-label={e.label} />
+									<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+										{#if admin && e.param}
+											<label class="text-muted-foreground flex items-center gap-2 text-xs">{e.param.label}
+												<Input type="number" class="h-8 w-24" min={e.param.min} max={e.param.max} value={s[e.key][e.param.name] as number}
+													oninput={(ev) => (s[e.key][e.param!.name] = parseFloat(ev.currentTarget.value) || e.param!.def)} /></label>
+										{/if}
+										{#if admin && e.image}
+											<label class="text-muted-foreground flex items-center gap-2 text-xs"><Checkbox bind:checked={s[e.key].image as boolean} /><Camera class="size-3.5" />Include photo</label>
+										{/if}
+										<Switch bind:checked={s[e.key].enabled} aria-label={e.label} />
+									</div>
 								</div>
 							{/if}
 						{/each}

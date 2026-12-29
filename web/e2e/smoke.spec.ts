@@ -344,6 +344,18 @@ test.describe('at 360 px no control is cut off', () => {
 		}
 	});
 
+	test('on Notifications event rows, the text keeps its width', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		const desc = page.getByText('When a printer has been unreachable for a while, and when it comes back');
+		for (const width of [360, 390, 430]) {
+			await page.setViewportSize({ width, height: 800 });
+			const box = await desc.evaluate((el) => el.getBoundingClientRect().width);
+			expect(box, `${width} px`).toBeGreaterThan(200);
+		}
+	});
+
 	test('on any tab of Advanced control', async ({ page }) => {
 		await signIn(page, 'boss');
 		await page.goto('/');
