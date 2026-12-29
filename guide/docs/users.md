@@ -61,15 +61,15 @@ Tap your name at the bottom of the side menu to open your **Me** page, your own 
 
 ## Settings
 
-Settings is grouped into **Personal** (Account, Appearance, Notifications), **Printers** (Printers, Buttons), **Integrations** (Services and data), **Access** (Users and roles, API access) and **System** (Plugins, Features, Backup, Storage, Forensics). On a wide screen the groups stay beside the page; on a phone, Settings opens the grouped list and each page has a back arrow.
+Settings is grouped into **Personal** (Account, Appearance, Notifications), **Printers** (Printers, Buttons), **Integrations** (MQTT, Spoolman, Slicer & print requests, Camera & monitoring), **Access** (Users and roles, API access) and **System** (Plugins, Optional modules, Backup, Storage, Forensics & diagnostics, Server). On a wide screen the groups stay beside the page; on a phone, Settings opens the grouped list and each page has a back arrow.
 
-- **Account** changes your password and shows how many devices are signed in, with **Sign out the others** to end your sessions everywhere else.
+- **Account** changes your password (asking for your current password first) and shows how many devices are signed in, with **Sign out the others** to end your sessions everywhere else.
 - **Appearance** picks **System**, **Light** or **Dark** for this browser; other devices keep their own choice.
 - **Notifications** has your event choices, shared channels, your own channels, and the devices that get push notifications for you.
 
 ## Logging in
 
-Logins are on by default. After 10 wrong passwords in 5 minutes from one address, Spooler refuses further tries from it until the 5 minutes are up.
+Logins are on by default. After 10 wrong passwords in 5 minutes from one address, Spooler refuses further login and password-change tries from it until the 5 minutes are up.
 
 To keep the login outside Spooler's data folder (for Docker secrets, for example), generate a password hash:
 
@@ -85,6 +85,18 @@ SPOOLER_PW_HASH=$2b$12$...
 ```
 
 On first start, that login becomes the first Admin.
+
+### Lost the admin password?
+
+If every admin account loses its password, stop Spooler and reset an admin from the machine that holds its data folder:
+
+```bash
+docker compose stop spooler
+docker compose run --rm spooler python3 server.py --reset-admin admin
+docker compose start spooler
+```
+
+Without Docker, run `venv/bin/python server.py --reset-admin admin` from the Spooler folder, as the same user Spooler runs as (for example, not with `sudo` when Spooler runs as a normal user). It asks for the new password twice. If the username is an existing admin, its password is replaced; if it does not exist yet, a new admin account is created. It refuses to run while Spooler is running, and refuses to promote an existing non-admin account. Access to the data folder is the proof of ownership; no network password is involved.
 
 ## API keys
 
