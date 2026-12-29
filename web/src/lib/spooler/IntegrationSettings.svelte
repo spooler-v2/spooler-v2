@@ -88,6 +88,7 @@
 		if (!r?.ok) return toast.error(d?.error || 'Could not clear field');
 		apply(d.fields, true);
 		draft[key] = '';
+		await live.loadFeatures();
 		toast('Cleared');
 	}
 	async function save() {
@@ -99,7 +100,7 @@
 		saving = false;
 		if (!r?.ok) return toast.error(d?.error || 'Could not save');
 		toast('Saved');
-		load();
+		await Promise.all([load(), live.loadFeatures()]);
 	}
 </script>
 

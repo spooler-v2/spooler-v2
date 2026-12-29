@@ -144,6 +144,25 @@ test('each integration page owns its switches and fields', async ({ page }) => {
 	}
 });
 
+test('saving a connection clears and restores the missing-settings note', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.request.patch('/api/integrations', { data: { values: { 'mqtt.url': '' } } });
+	try {
+		await page.goto('/settings/mqtt');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText('Needs settings on this page first.')).toBeVisible();
+		await page.getByLabel('MQTT broker address').fill('mqtt://example.test:1883');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+		await expect(page.getByText('Needs settings on this page first.')).toHaveCount(0);
+		await page.getByLabel('MQTT broker address').fill('');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText('Needs settings on this page first.')).toBeVisible();
+	} finally {
+		await page.request.patch('/api/integrations', { data: { values: { 'mqtt.url': '' } } }).catch(() => {});
+	}
+});
+
 test('old Services and data links redirect to MQTT settings', async ({ page }) => {
 	await signIn(page, 'boss');
 	await page.goto('/settings/integrations');
