@@ -6,7 +6,7 @@ sidebar_position: 6
 
 Spooler tells you when something happens: a print finishes, a printer stops, a spool runs low. You choose where it sends notifications (the channels), and each person chooses what they want to hear about (the events).
 
-Everything is under **Settings → Notifications**.
+Setup is split between **Settings → Notifications** (your own destinations and events), **Settings → Shared destinations** (shared destinations and their shared events, for admins), and **Settings → Plugins** (transports).
 
 ## Destinations
 
@@ -68,9 +68,9 @@ Everything under **Settings → Notifications** is personal: **My destinations**
 
 ## Plugins
 
-Plugins can send their own notifications through the channels above, using templates they declare. An admin turns a plugin's notifications on under **Settings → Notifications → Plugins**; consent is off by default. When a plugin is enabled for the first time, its templates are switched on as events, and the admin can switch each template off again or change the maximum number of plugin notifications per hour (60 by default).
+Plugins can send their own notifications through the channels above, using templates they declare. An admin turns a plugin's notifications on under **Settings → Notifications → Plugins**; consent is off by default. When a plugin is enabled for the first time, its templates are switched on as shared events; an admin can switch each template off again under **Settings → Shared destinations → Shared events → Plugin events**, or change the maximum number of plugin notifications per hour (60 by default).
 
-Each template is an ordinary event: people can choose it for their own devices and channels like the events above, under **Plugins** in the same section. If an admin lowers the per-hour ceiling below a plugin's own limit, that plugin's notifications are muted until the ceiling is raised again.
+Each template is an ordinary event: people can choose it for their own devices and channels like the events above, under **Plugins** on **Settings → Notifications**; shared plugin events have switches under **Shared events** on the Shared destinations page. If an admin lowers the per-hour ceiling below a plugin's own limit, that plugin's notifications are muted until the ceiling is raised again.
 
 ## Telegram commands *(off)* {#telegram-commands}
 

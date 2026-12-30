@@ -215,6 +215,218 @@ test('Notifications edits a personal destination', async ({ page }) => {
 	await expect(page.getByText('E2E personal', { exact: true })).toHaveCount(0);
 });
 
+test('destination cards keep unsaved edits and can be renamed', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'Add destination', exact: true }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Transport').selectOption('ntfy');
+	await dialog.getByLabel('Name').fill('Edits e2e');
+	await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'Edits e2e' }).first();
+	await card.getByLabel('Your ntfy topic', { exact: true }).fill('unsaved-topic');
+	await card.getByRole('switch', { name: 'Edits e2e on' }).click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await expect(card.getByLabel('Your ntfy topic', { exact: true })).toHaveValue('unsaved-topic');
+	await card.getByRole('button', { name: 'Rename', exact: true }).click();
+	const editing = page.locator('[data-slot="card"]').filter({ has: page.getByLabel('Destination name', { exact: true }) }).first();
+	await editing.getByLabel('Destination name', { exact: true }).fill('Renamed e2e');
+	await editing.getByRole('button', { name: 'Save name', exact: true }).click();
+	await expect(page.getByText('Renamed e2e', { exact: true })).toBeVisible();
+	const renamed = page.locator('[data-slot="card"]').filter({ hasText: 'Renamed e2e' }).first();
+	await renamed.getByRole('button', { name: 'Delete', exact: true }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(page.getByText('Renamed e2e', { exact: true })).toHaveCount(0);
+});
+
+test('Add destination keeps its accessible name on a phone', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.setViewportSize({ width: 360, height: 800 });
+	for (const path of ['/settings/notifications', '/settings/shared-destinations']) {
+		await page.goto(path);
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('button', { name: 'Add destination', exact: true })).toBeVisible();
+	}
+});
+
+test('a personal destination can switch on shared credentials', async ({ page }) => {
+	await signIn(page, 'boss');
+	const created = await page.request.post('/api/destinations', {
+		data: {
+			transport: 'ntfy', name: 'E2E shared ntfy', share_credentials: true,
+			values: { url: 'https://ntfy.example', topic: 'shared-e2e', token: 'tk_shared' }
+		}
+	});
+	expect(created.ok()).toBeTruthy();
+	const sharedId = ((await created.json()) as { destination: { id: string } }).destination.id;
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Add destination', exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByLabel('Transport').selectOption('ntfy');
+		await dialog.getByLabel('Name').fill('E2E borrower');
+		await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'E2E borrower' }).first();
+		const useShared = card.getByRole('switch', { name: 'Use configured ntfy' });
+		await expect(useShared).toBeEnabled();
+		await useShared.click();
+		await expect(useShared).toBeChecked();
+		await card.getByRole('button', { name: 'Delete', exact: true }).click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+		await expect(page.getByText('E2E borrower', { exact: true })).toHaveCount(0);
+	} finally {
+		await page.request.delete(`/api/destinations/${sharedId}`);
+	}
+});
+
+test('removing a shared secret saves the clear', async ({ page }) => {
+	await signIn(page, 'boss');
+	const created = await page.request.post('/api/destinations', {
+		data: {
+			transport: 'ntfy', name: 'E2E remove secret', share_credentials: false,
+			values: { url: 'https://ntfy.example', topic: 'secret-e2e', token: 'tk_keep' }
+		}
+	});
+	expect(created.ok()).toBeTruthy();
+	const id = ((await created.json()) as { destination: { id: string } }).destination.id;
+	try {
+		await page.goto('/settings/shared-destinations');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'E2E remove secret' }).first();
+		await card.getByRole('button', { name: 'Remove', exact: true }).click();
+		await card.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+		const listing = await (await page.request.get('/api/destinations')).json() as {
+			destinations: { id: string; fields: { key: string; set: boolean }[] }[];
+		};
+		const dest = listing.destinations.find((d) => d.id === id);
+		expect(dest?.fields.find((f) => f.key === 'token')?.set).toBe(false);
+	} finally {
+		await page.request.delete(`/api/destinations/${id}`);
+	}
+});
+
+test.describe('Notifications and shared destinations edge cases', () => {
+	test.use({ serviceWorkers: 'block' });
+
+test('Shared destinations lists and saves plugin event switches', async ({ page }) => {
+	await signIn(page, 'boss');
+	let saved: Record<string, unknown> | null = null;
+	await page.route('**/api/shared-notifications', async (route) => {
+		if (route.request().method() === 'POST') {
+			saved = route.request().postDataJSON();
+			await route.fulfill({ json: { ok: true } });
+			return;
+		}
+		const response = await route.fetch();
+		const data = await response.json();
+		data.plugin_notifications = [{
+			id: 'example', name: 'Example', version: '1.0.0', state: 'started', consent: true,
+			burst: 5, per_hour: 60, ceiling: 60, over_ceiling: false,
+			templates: [{ id: 't', event: 'plugin.example.t', label: 'Example alert', description: 'A plugin event', priority: 'default', enabled: true }]
+		}];
+		await route.fulfill({ response, json: data });
+	});
+	await page.goto('/settings/shared-destinations');
+	await page.waitForLoadState('networkidle');
+	const sw = page.getByRole('switch', { name: 'Example Example alert' });
+	await expect(sw).toBeChecked();
+	await sw.click();
+	await page.getByRole('button', { name: 'Save shared events', exact: true }).click();
+	await expect.poll(() => saved).not.toBeNull();
+	expect((saved as { events: Record<string, { enabled: boolean }> }).events['plugin.example.t']).toEqual({ enabled: false });
+});
+
+test('Notifications shows an error when its choices fail to load', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.route('**/api/my-notifications', (route) =>
+		route.request().method() === 'GET'
+			? route.fulfill({ status: 500, json: { error: 'nope' } })
+			: route.continue()
+	);
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Could not load your notification choices. Reload the page to try again.')).toBeVisible();
+	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+});
+
+test('Send push test calls /api/push-test for your own devices', async ({ page }) => {
+	await page.addInitScript(() => {
+		const sub = {
+			endpoint: 'https://push.example/e2e',
+			toJSON: () => ({ endpoint: 'https://push.example/e2e', keys: { p256dh: 'a', auth: 'b' } })
+		};
+		const reg = {
+			pushManager: { getSubscription: async () => null, subscribe: async () => sub },
+			ready: null, addEventListener() {}, removeEventListener() {}
+		};
+		Object.defineProperty(navigator, 'serviceWorker', {
+			configurable: true,
+			value: {
+				getRegistration: async () => reg,
+				register: async () => reg,
+				ready: Promise.resolve(reg),
+				addEventListener() {}, removeEventListener() {}
+			}
+		});
+		(window as unknown as { PushManager: unknown }).PushManager = function PushManager() {};
+		Object.defineProperty(window, 'Notification', {
+			configurable: true,
+			value: class {
+				static permission = 'default';
+				static requestPermission = async () => 'granted';
+			}
+		});
+	});
+	await signIn(page, 'boss');
+	let tested = 0;
+	await page.route('**/api/push-public-key', (route) => route.fulfill({ json: { publicKey: 'AAAA' } }));
+	await page.route('**/api/push-subscribe', (route) => route.fulfill({ json: { ok: true } }));
+	await page.route('**/api/push-test', (route) => {
+		tested += 1;
+		return route.fulfill({ json: { ok: true } });
+	});
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'Send push test', exact: true }).click();
+	await expect.poll(() => tested).toBe(1);
+});
+
+test('with login off, Save on Notifications updates the shared choices', async ({ page }) => {
+	await signIn(page, 'boss');
+	let sharedSaved: Record<string, unknown> | null = null;
+	let myPosted = false;
+	await page.route('**/api/me', async (route) => {
+		const response = await route.fetch();
+		const data = await response.json();
+		data.user = '';
+		await route.fulfill({ response, json: data });
+	});
+	await page.route('**/api/shared-notifications', async (route) => {
+		sharedSaved = route.request().postDataJSON();
+		await route.fulfill({ json: { ok: true } });
+	});
+	await page.route('**/api/my-notifications', (route) => {
+		if (route.request().method() === 'POST') {
+			myPosted = true;
+			return route.fulfill({ status: 400, json: { error: 'Sign in with an account' } });
+		}
+		return route.continue();
+	});
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	const sw = page.getByRole('switch', { name: 'Print complete', exact: true });
+	await sw.click();
+	await page.getByRole('button', { name: 'Save', exact: true }).last().click();
+	await expect.poll(() => sharedSaved).not.toBeNull();
+	expect(myPosted).toBe(false);
+	expect((sharedSaved as { events: Record<string, { enabled: boolean }> }).events.finished).toHaveProperty('enabled');
+});
+});
+
 test('Notifications hides an empty Devices section', async ({ page, browser }) => {
 	await signIn(page, 'boss');
 	await page.request.patch('/api/features', { data: { key: 'notify_webpush', enabled: false } });

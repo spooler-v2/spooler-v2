@@ -27,12 +27,16 @@
 	const GROUPS = EVENT_GROUPS;
 
 	const admin = $derived(canManageSharedChannels(live.perms));
-	const ownChannels = $derived(canConfigureOwnChannels(live.perms));
+	const canOwn = $derived(canConfigureOwnChannels(live.perms));
+	let meUser = $state('');
+	const ownChannels = $derived(canOwn && meUser !== '');
 	const allowed = (e: NotifyEvent) => !e.perm || live.perms.includes(e.perm);
 	const visibleGroups = $derived(GROUPS.map((g) => ({ ...g, events: g.events.filter(allowed) })).filter((g) => g.events.length));
 
 	let loading = $state(true);
 	let saving = $state(false);
+	let notificationsFailed = $state(false);
+	let testingPush = $state(false);
 	let s = $state<Record<string, Setting>>({});
 	let pluginNotifications = $state<PluginNotify[]>([]);
 	const consentCount = $derived(consentedPluginCount(pluginNotifications));
@@ -60,18 +64,31 @@
 
 	async function load() {
 		loading = true;
-		const [nr, mr, tr, dr] = await Promise.all([
+		notificationsFailed = false;
+		const [nr, mr] = await Promise.all([
 			fetch('/api/my-notifications').catch(() => null),
-			fetch('/api/me').catch(() => null),
-			ownChannels ? fetch('/api/transports').catch(() => null) : Promise.resolve(null),
-			ownChannels ? fetch('/api/my-destinations').catch(() => null) : Promise.resolve(null)
+			fetch('/api/me').catch(() => null)
 		]);
-		const nd = nr?.ok ? await nr.json().catch(() => ({})) : {};
-		setPluginNotifications(nd.plugin_notifications);
-		fill(nd.events ?? {});
-		if (mr?.ok) devices = (await mr.json().catch(() => ({})))?.devices ?? [];
-		if (tr?.ok) transports = (await tr.json()).transports ?? [];
-		if (dr?.ok) destinations = (await dr.json()).destinations ?? [];
+		const nd = nr?.ok ? await nr.json().catch(() => null) : null;
+		if (!nd) notificationsFailed = true;
+		else {
+			setPluginNotifications(nd.plugin_notifications);
+			fill(nd.events ?? {});
+		}
+		const md = mr?.ok ? await mr.json().catch(() => null) : null;
+		meUser = String(md?.user ?? live.user ?? '');
+		devices = md?.devices ?? [];
+		if (canOwn && meUser !== '') {
+			const [tr, dr] = await Promise.all([
+				fetch('/api/transports').catch(() => null),
+				fetch('/api/my-destinations').catch(() => null)
+			]);
+			if (tr?.ok) transports = (await tr.json()).transports ?? [];
+			if (dr?.ok) destinations = (await dr.json()).destinations ?? [];
+		} else {
+			transports = [];
+			destinations = [];
+		}
 		if (admin && ceiling === '') {
 			const ir = await fetch('/api/integrations').catch(() => null);
 			if (ir?.ok) {
@@ -109,6 +126,22 @@
 		if (mr?.ok) devices = (await mr.json().catch(() => ({})))?.devices ?? [];
 	}
 
+	async function testPush() {
+		testingPush = true;
+		try {
+			if (!('Notification' in window) || (await Notification.requestPermission()) !== 'granted') {
+				return void toast.error('Allow notifications in browser settings first');
+			}
+			if (!(await subscribePush())) return void toast.error('Could not register push subscription');
+			const r = await fetch('/api/push-test', { method: 'POST' }).catch(() => null);
+			const d = await r?.json().catch(() => ({}));
+			if (r?.ok) toast('Test notification sent — check your device');
+			else toast.error(d?.error || 'Failed to send test notification');
+		} finally {
+			testingPush = false;
+		}
+	}
+
 	async function setConsent(p: PluginNotify, enabled: boolean) {
 		const r = await fetch(`/api/plugins/${encodeURIComponent(p.id)}/notify`, {
 			method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled })
@@ -127,6 +160,7 @@
 	const totalOn = $derived(allEvents.filter((e) => s[e.key]?.enabled).length);
 
 	async function save() {
+		if (notificationsFailed) return;
 		saving = true;
 		try {
 			const anyOn = Object.values(s).some((v) => v.enabled);
@@ -137,10 +171,22 @@
 				} else await unsubscribePush();
 			}
 			const coreEvents = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, !!v.enabled]));
-			const events = userNotificationEvents(coreEvents, pluginNotifications);
-			const r = await fetch('/api/my-notifications', {
-				method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events })
-			}).catch(() => null);
+			let r: Response | null;
+			if (meUser === '') {
+				// Login is off: there is no signed-in user, so these are the shared choices.
+				const events = Object.fromEntries([
+					...Object.entries(coreEvents).map(([k, on]) => [k, { enabled: on }]),
+					...pluginNotifications.flatMap((p) => p.templates.map((t) => [t.event, { enabled: !!t.enabled }]))
+				]);
+				r = await fetch('/api/shared-notifications', {
+					method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events })
+				}).catch(() => null);
+			} else {
+				const events = userNotificationEvents(coreEvents, pluginNotifications);
+				r = await fetch('/api/my-notifications', {
+					method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events })
+				}).catch(() => null);
+			}
 			if (!r?.ok) return void toast.error('Failed to save notification settings');
 			if (admin && ceiling !== '') {
 				const cr = await fetch('/api/integrations', {
@@ -161,7 +207,7 @@
 <SettingsHeader title="Notifications" description="Your destinations and the events you hear about.">
 	{#snippet actions()}
 		{#if ownChannels}
-			<Button onclick={() => (addOpen = true)}><Plus /><span class="hidden sm:inline">Add destination</span></Button>
+			<Button aria-label="Add destination" onclick={() => (addOpen = true)}><Plus /><span class="hidden sm:inline">Add destination</span></Button>
 		{/if}
 	{/snippet}
 </SettingsHeader>
@@ -193,6 +239,11 @@
 							<p class="text-muted-foreground px-4 py-3 text-sm">No devices get push notifications for you yet.</p>
 						{/each}
 					</Card.Root>
+					{#if live.enabled('notify_webpush')}
+						<div class="flex justify-end">
+							<Button size="sm" variant="secondary" disabled={testingPush} onclick={testPush}>{testingPush ? 'Sending…' : 'Send push test'}</Button>
+						</div>
+					{/if}
 				{/if}
 				{#if ownChannels && destinations.length}
 					<div class="space-y-3">
@@ -212,28 +263,33 @@
 				<span class="text-muted-foreground text-xs">{totalOn} of {allEvents.length} on</span>
 			</div>
 			<p class="text-muted-foreground px-1 text-xs">
-				One list for all of your destinations above. These are your own choices.
+				{#if meUser === ''}Login is off, so these are the shared notification events.
+				{:else}One list for all of your destinations above. These are your own choices.{/if}
 				{#if admin} Shared destinations have their own events under <a class="underline" href={resolve('/settings/shared-destinations')}>Shared destinations</a>.{/if}
 			</p>
-			{#each visibleGroups as g (g.key)}
-				<div class="space-y-1.5">
-					<div class="flex items-baseline justify-between gap-3 px-1">
-						<h3 class="text-sm font-semibold">{g.title}</h3>
-						<span class="text-muted-foreground text-xs">{onCount(g, g.events)}</span>
-					</div>
-					<Card.Root class="gap-0 divide-y py-0">
-						{#each g.events as e (e.key)}
-							<div class="flex items-center gap-4 px-4 py-3">
-								<div class="min-w-0 flex-1">
-									<div class="text-sm font-medium">{e.label}</div>
-									<div class="text-muted-foreground text-xs">{e.desc}</div>
+			{#if notificationsFailed}
+				<Card.Root><Card.Content><p class="text-danger text-sm" role="alert">Could not load your notification choices. Reload the page to try again.</p></Card.Content></Card.Root>
+			{:else}
+				{#each visibleGroups as g (g.key)}
+					<div class="space-y-1.5">
+						<div class="flex items-baseline justify-between gap-3 px-1">
+							<h3 class="text-sm font-semibold">{g.title}</h3>
+							<span class="text-muted-foreground text-xs">{onCount(g, g.events)}</span>
+						</div>
+						<Card.Root class="gap-0 divide-y py-0">
+							{#each g.events as e (e.key)}
+								<div class="flex items-center gap-4 px-4 py-3">
+									<div class="min-w-0 flex-1">
+										<div class="text-sm font-medium">{e.label}</div>
+										<div class="text-muted-foreground text-xs">{e.desc}</div>
+									</div>
+									<Switch checked={s[e.key]?.enabled ?? false} aria-label={e.label} onCheckedChange={(v) => (s[e.key].enabled = v)} />
 								</div>
-								<Switch checked={s[e.key]?.enabled ?? false} aria-label={e.label} onCheckedChange={(v) => (s[e.key].enabled = v)} />
-							</div>
-						{/each}
-					</Card.Root>
-				</div>
-			{/each}
+							{/each}
+						</Card.Root>
+					</div>
+				{/each}
+			{/if}
 		</section>
 
 		{#if pluginNotifications.length}
@@ -288,7 +344,7 @@
 			</section>
 		{/if}
 
-		<Button onclick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+		<Button onclick={save} disabled={saving || notificationsFailed}>{saving ? 'Saving…' : 'Save'}</Button>
 	</div>
 {/if}
 

@@ -10,6 +10,7 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import { ask } from './confirm.svelte.js';
+	import { destinationClearKeys, initialDestinationForm, serializeDestinationValues, type DestinationFormValue } from './destination-card.js';
 	import type { NotificationChannelField as Field, NotificationDestination } from './api-types.js';
 
 	let { destination, admin = false, onchanged }: {
@@ -18,27 +19,41 @@
 		onchanged: () => void | Promise<void>;
 	} = $props();
 
-	type Value = string | boolean;
 	type Cond = { field: string; equals?: unknown; in?: unknown[] };
 
 	const base = $derived(admin ? '/api/destinations' : '/api/my-destinations');
-	let form = $state<Record<string, Value>>({});
+	const borrowing = $derived(!admin && !!destination.use_shared_credentials);
+	let form = $state<Record<string, DestinationFormValue>>({});
 	let clears = $state<string[]>([]);
 	let busy = $state<string | null>(null);
 	let testResult = $state<{ ok: boolean; message: string } | null>(null);
-
-	function initial(d: NotificationDestination): Record<string, Value> {
-		const out: Record<string, Value> = {};
-		for (const f of d.fields ?? []) out[f.key] = f.type === 'bool' ? !!f.value : f.secret ? '' : String(f.value ?? '');
-		return out;
-	}
+	let dirty = $state(false);
+	let renaming = $state(false);
+	let nameDraft = $state('');
+	let lastId = '';
 
 	$effect(() => {
 		const d = destination;
-		void (d.fields ?? []).map((f) => `${f.key}:${f.set}:${f.borrowed}`);
-		form = initial(d);
-		clears = [];
-		testResult = null;
+		void (d.fields ?? []).map((f) => `${f.key}:${f.set}:${f.borrowed}:${f.value}`);
+		if (d.id !== lastId) {
+			lastId = d.id;
+			form = initialDestinationForm(d.fields ?? []);
+			clears = [];
+			dirty = false;
+			testResult = null;
+			renaming = false;
+			nameDraft = d.name;
+			return;
+		}
+		if (!renaming) nameDraft = d.name;
+		if (!dirty) {
+			form = initialDestinationForm(d.fields ?? []);
+			clears = [];
+		} else {
+			// Keep the user's unsaved edits when the list reloads (another switch or a test).
+			const fresh = initialDestinationForm(d.fields ?? []);
+			for (const key of Object.keys(fresh)) if (!(key in form)) form[key] = fresh[key];
+		}
 	});
 
 	function visible(f: Field): boolean {
@@ -49,7 +64,7 @@
 		});
 	}
 	const shown = $derived((destination.fields ?? []).filter((f) =>
-		visible(f) && !(!admin && destination.use_shared_credentials && f.shareable)));
+		visible(f) && !(borrowing && f.shareable)));
 
 	const stateLabel = $derived(
 		destination.state === 'on' ? 'On'
@@ -93,12 +108,23 @@
 	}
 
 	async function save() {
-		// Borrowed shareable fields come from the shared destination, never from us.
-		const ownFields = (destination.fields ?? []).filter((f) =>
-			!(destination.use_shared_credentials && f.shareable));
-		const values = Object.fromEntries(ownFields.map((f) => [f.key, form[f.key]]));
-		const shareableKeys = new Set((destination.fields ?? []).filter((f) => f.shareable).map((f) => f.key));
-		await patch({ values, clear: clears.filter((k) => !shareableKeys.has(k)) });
+		const fields = destination.fields ?? [];
+		const ok = await patch({
+			values: serializeDestinationValues(fields, form, borrowing),
+			clear: destinationClearKeys(fields, clears, borrowing)
+		});
+		if (ok) dirty = false;
+	}
+
+	function startRename() {
+		nameDraft = destination.name;
+		renaming = true;
+	}
+
+	async function saveName() {
+		const next = nameDraft.trim();
+		if (!next) return void toast.error('Give the destination a name');
+		if (await patch({ name: next })) renaming = false;
 	}
 
 	async function toggleShare(next: boolean) {
@@ -143,9 +169,22 @@
 		if (!ok) return;
 		busy = 'delete';
 		try {
-			const query = (destination.borrowers ?? 0) > 0 ? '?confirm_borrowers=1' : '';
-			const res = await fetch(`${base}/${encodeURIComponent(destination.id)}${query}`, { method: 'DELETE' }).catch(() => null);
-			const data = await res?.json().catch(() => ({}));
+			let confirmed = (destination.borrowers ?? 0) > 0;
+			const del = () => fetch(`${base}/${encodeURIComponent(destination.id)}${confirmed ? '?confirm_borrowers=1' : ''}`, { method: 'DELETE' }).catch(() => null);
+			let res = await del();
+			let data = await res?.json().catch(() => ({}));
+			if (res?.status === 409 && data?.borrowers && !confirmed) {
+				const extra = data.commands?.length ? ' Telegram commands will stop too.' : '';
+				const proceed = await ask({
+					title: `Delete ${destination.name}?`,
+					description: `${data.borrowers} personal destination${data.borrowers === 1 ? '' : 's'} use these credentials and will become not configured.${extra}`,
+					action: 'Delete', destructive: true
+				});
+				if (!proceed) return;
+				confirmed = true;
+				res = await del();
+				data = await res?.json().catch(() => ({}));
+			}
 			if (!res?.ok) return void toast.error(data?.error || 'Could not delete the destination');
 			toast('Destination deleted');
 			await onchanged();
@@ -158,11 +197,20 @@
 <Card.Root class="gap-0 py-0">
 	<div class="flex flex-wrap items-center gap-3 px-4 py-3">
 		<div class="min-w-0 flex-1">
-			<div class="flex flex-wrap items-center gap-2">
-				<span class="text-sm font-medium break-words">{destination.name}</span>
-				<Badge variant="secondary">{destination.transport_label}</Badge>
-				<span class="text-xs {destination.state === 'unconfigured' || destination.state === 'unavailable' ? 'text-warning' : 'text-muted-foreground'}">{stateLabel}</span>
-			</div>
+			{#if renaming}
+				<form class="flex min-w-0 flex-wrap items-center gap-2" onsubmit={(e) => { e.preventDefault(); saveName(); }}>
+					<Input aria-label="Destination name" class="h-8 min-w-0 flex-1" maxlength={80} bind:value={nameDraft} />
+					<Button size="sm" type="submit" disabled={busy !== null}>Save name</Button>
+					<Button size="sm" type="button" variant="secondary" onclick={() => { renaming = false; nameDraft = destination.name; }}>Cancel</Button>
+				</form>
+			{:else}
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="text-sm font-medium break-words">{destination.name}</span>
+					<Button size="sm" variant="ghost" class="h-6 px-1.5 text-xs" disabled={busy !== null} onclick={startRename}>Rename</Button>
+					<Badge variant="secondary">{destination.transport_label}</Badge>
+					<span class="text-xs {destination.state === 'unconfigured' || destination.state === 'unavailable' ? 'text-warning' : 'text-muted-foreground'}">{stateLabel}</span>
+				</div>
+			{/if}
 			{#if destination.reason}<p class="text-warning mt-0.5 text-xs">{destination.reason}</p>{/if}
 			{#if destination.borrowers}<p class="text-muted-foreground mt-0.5 text-xs">{destination.borrowers} personal destination{destination.borrowers === 1 ? '' : 's'} use these credentials.</p>{/if}
 		</div>
@@ -191,7 +239,7 @@
 				<Label for="use-shared-{destination.id}" class="text-sm font-normal">Use configured {destination.transport_label}</Label>
 				<p class="text-muted-foreground text-xs">
 					{#if destination.shared_credentials_available}Borrows the shared credentials; your own target fields stay yours.
-					{:else if destination.use_shared_credentials}Shared credentials are unavailable — enter your own credentials or turn this off.
+					{:else if destination.use_shared_credentials}Shared credentials are unavailable — turn this off to enter your own credentials.
 					{:else}An admin must share {destination.transport_label} credentials first.{/if}
 				</p>
 			</div>
@@ -211,7 +259,7 @@
 							<Label for="d-{destination.id}-{f.key}" class="font-normal">{f.label}</Label>
 							{#if f.help}<p class="text-muted-foreground text-xs">{f.help}</p>{/if}
 						</div>
-						<Switch id="d-{destination.id}-{f.key}" checked={!!form[f.key]} onCheckedChange={(v) => (form[f.key] = v)} />
+						<Switch id="d-{destination.id}-{f.key}" checked={!!form[f.key]} onCheckedChange={(v) => { form[f.key] = v; dirty = true; }} />
 					</div>
 				{:else}
 					<div class="space-y-1.5 {single ? 'sm:col-span-2' : ''}">
@@ -223,7 +271,7 @@
 						<div class="flex gap-2">
 							{#if f.type === 'choice'}
 								<select id="d-{destination.id}-{f.key}" class="border-input bg-background h-9 w-full min-w-0 rounded-md border px-2 text-sm"
-									value={String(form[f.key] ?? '')} onchange={(e) => (form[f.key] = e.currentTarget.value)}>
+									value={String(form[f.key] ?? '')} onchange={(e) => { form[f.key] = e.currentTarget.value; dirty = true; }}>
 									{#if !f.required}<option value="">—</option>{/if}
 									{#each f.choices ?? [] as c (c)}<option value={c}>{c}</option>{/each}
 								</select>
@@ -235,11 +283,12 @@
 									value={String(form[f.key] ?? '')}
 									oninput={(e) => {
 										form[f.key] = e.currentTarget.value;
+										dirty = true;
 										if (e.currentTarget.value) clears = clears.filter((k) => k !== f.key);
 									}} />
 							{/if}
 							{#if f.secret && f.set && !clears.includes(f.key)}
-								<Button size="sm" variant="secondary" onclick={() => { clears = [...clears, f.key]; form[f.key] = ''; }}>Remove</Button>
+								<Button size="sm" variant="secondary" onclick={() => { clears = [...clears, f.key]; form[f.key] = ''; dirty = true; }}>Remove</Button>
 							{/if}
 						</div>
 						{#if f.secret && f.error}<p class="text-danger text-xs">{f.error}</p>{/if}

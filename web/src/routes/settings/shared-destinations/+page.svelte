@@ -14,6 +14,7 @@
 	import DestinationCard from '#lib/spooler/DestinationCard.svelte';
 	import DestinationAddDialog from '#lib/spooler/DestinationAddDialog.svelte';
 	import { EVENT_GROUPS } from '#lib/spooler/notify-events.js';
+	import { normalizePluginNotifications, type PluginNotify } from '#lib/spooler/plugin-notify.js';
 	import type { NotificationDestination, NotificationTransport } from '#lib/spooler/api-types.js';
 
 	type Setting = { enabled: boolean; image?: boolean; [k: string]: number | boolean | undefined };
@@ -25,6 +26,7 @@
 	let transports = $state<NotificationTransport[]>([]);
 	let addOpen = $state(false);
 	let s = $state<Record<string, Setting>>({});
+	let pluginNotifications = $state<PluginNotify[]>([]);
 	let saving = $state(false);
 
 	function fill(raw: Record<string, Partial<Setting>>) {
@@ -65,6 +67,7 @@
 		destinations = dd.destinations ?? [];
 		transports = td.transports ?? [];
 		fill(ed.events ?? {});
+		pluginNotifications = normalizePluginNotifications(ed.plugin_notifications);
 		loading = false;
 	}
 	onMount(load);
@@ -78,12 +81,15 @@
 	async function saveEvents() {
 		saving = true;
 		try {
-			const events = Object.fromEntries(Object.entries(s).map(([k, v]) => {
-				const setting: Record<string, unknown> = { enabled: !!v.enabled };
-				if (typeof v.image === 'boolean') setting.image = v.image;
-				for (const p of ['threshold', 'minutes', 'layer']) if (typeof v[p] === 'number') setting[p] = v[p];
-				return [k, setting];
-			}));
+			const events = Object.fromEntries([
+				...Object.entries(s).map(([k, v]) => {
+					const setting: Record<string, unknown> = { enabled: !!v.enabled };
+					if (typeof v.image === 'boolean') setting.image = v.image;
+					for (const p of ['threshold', 'minutes', 'layer']) if (typeof v[p] === 'number') setting[p] = v[p];
+					return [k, setting];
+				}),
+				...pluginNotifications.flatMap((p) => p.templates.map((t) => [t.event, { enabled: !!t.enabled }]))
+			]);
 			const r = await fetch('/api/shared-notifications', {
 				method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events })
 			}).catch(() => null);
@@ -99,7 +105,7 @@
 
 <SettingsHeader title="Shared destinations" description="Named targets for group chats, integrations and system notifications.">
 	{#snippet actions()}
-		<Button onclick={() => (addOpen = true)}><Plus /><span class="hidden sm:inline">Add destination</span></Button>
+		<Button aria-label="Add destination" onclick={() => (addOpen = true)}><Plus /><span class="hidden sm:inline">Add destination</span></Button>
 	{/snippet}
 </SettingsHeader>
 
@@ -162,6 +168,24 @@
 					</Card.Root>
 				</div>
 			{/each}
+			{#if pluginNotifications.some((p) => p.templates.length)}
+				<div class="space-y-1.5">
+					<h3 class="text-sm font-semibold">Plugin events</h3>
+					<Card.Root class="gap-0 divide-y py-0">
+						{#each pluginNotifications as p (p.id)}
+							{#each p.templates as t (t.event)}
+								<div class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-x-3">
+									<div class="min-w-0 flex-1">
+										<div class="text-sm font-medium">{p.name} · {t.label}</div>
+										{#if t.description}<div class="text-muted-foreground text-xs">{t.description}</div>{/if}
+									</div>
+									<Switch bind:checked={t.enabled} aria-label="{p.name} {t.label}" />
+								</div>
+							{/each}
+						{/each}
+					</Card.Root>
+				</div>
+			{/if}
 			<div class="flex flex-wrap items-center gap-3">
 				<Button onclick={saveEvents} disabled={saving}>{saving ? 'Saving…' : 'Save shared events'}</Button>
 				<p class="text-muted-foreground text-xs">Transports are enabled under <a class="underline" href={resolve('/settings/plugins')}>Plugins</a>. Personal destinations are under <a class="underline" href={resolve('/settings/notifications')}>Notifications</a>.</p>
