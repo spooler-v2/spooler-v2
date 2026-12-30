@@ -387,16 +387,25 @@ def _shared_notifications_set_sync(body: Any) -> tuple[int, Any]:
     current = push.load_notif_settings()
     events = dict(current)
     for key, value in body["events"].items():
-        if key not in valid or not isinstance(value, dict):
-            continue
+        if key not in valid:
+            return 400, {"error": f"unknown event {key!r}"}
+        if not isinstance(value, dict):
+            return 400, {"error": f"event {key!r} must be an object"}
+        unknown = set(value) - {"enabled", "image", "threshold", "minutes", "layer"}
+        if unknown:
+            return 400, {"error": f"unknown field {sorted(unknown)[0]!r} for event {key!r}"}
         entry = dict(current.get(key) or {})
-        if "enabled" in value:
-            entry["enabled"] = bool(value["enabled"])
-        if "image" in value:
-            entry["image"] = bool(value["image"])
+        for flag in ("enabled", "image"):
+            if flag in value:
+                if not isinstance(value[flag], bool):
+                    return 400, {"error": f"{flag} must be true or false"}
+                entry[flag] = value[flag]
         for param in ("threshold", "minutes", "layer"):
-            if param in value and isinstance(value[param], (int, float)) and not isinstance(value[param], bool):
-                entry[param] = value[param]
+            if param in value:
+                raw = value[param]
+                if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                    return 400, {"error": f"{param} must be a number"}
+                entry[param] = raw
         events[key] = entry
     push.save_notif_settings(events)
     return 200, {"ok": True}
@@ -546,8 +555,8 @@ def _destinations_error(e: Exception) -> tuple[int, dict]:
     return 400, {"error": str(e)}
 
 
-def _transports_get_sync() -> dict:
-    return {"transports": destinations.transport_catalog()}
+def _transports_get_sync(include_admin: bool = False) -> dict:
+    return {"transports": destinations.transport_catalog(include_admin=include_admin)}
 
 
 def _transport_update_sync(transport: str, body: Any) -> tuple[int, Any]:
@@ -1446,7 +1455,9 @@ async def notification_transports(request: Request) -> Response:
     err = _check_auth(request)
     if err is not None:
         return err
-    return _json(await asyncio.to_thread(_transports_get_sync))
+    can_manage = await asyncio.to_thread(
+        auth.has_permission, _AuthRequest(request), "settings.manage")
+    return _json(await asyncio.to_thread(_transports_get_sync, can_manage))
 
 
 @router.patch("/api/transports/{transport}", response_model=NotificationTransport,

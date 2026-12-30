@@ -644,6 +644,16 @@ def restore_from_zip(zip_path: Path) -> dict:
                     swaps.append((dest, old))
                     os.replace(src, dest)
 
+                # An older backup has no core-owned destinations file. Drop the
+                # current one so the migrated legacy channel files are read on
+                # the next start instead of keeping today's destinations.
+                if "notification-destinations.json" not in names:
+                    old_destinations = DATA_DIR / "notification-destinations.json"
+                    if old_destinations.exists():
+                        moved = rollback_dir / "notification-destinations.json"
+                        os.replace(old_destinations, moved)
+                        removals.append((old_destinations, moved))
+
                 # A backup made without "Include plugin secrets" carries the
                 # encrypted secrets.json but not instance.key. Leave no current
                 # key behind to decrypt them: every secret must be set again.

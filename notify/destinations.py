@@ -91,8 +91,9 @@ def _blank() -> dict:
     return {
         "version": VERSION,
         "destinations": [_default_mqtt()],
+        "invalid_destinations": [],
         "commands_destination": {},
-        "legacy_channels_migrated": False,
+        "migrated_channels": {},
     }
 
 
@@ -137,28 +138,44 @@ def _load() -> dict:
         raise DestinationError(
             f"{FILENAME} has unsupported version {data.get('version')!r}")
     destinations = []
-    for item in data.get("destinations", []):
+    invalid: list = []
+    raw_destinations = data.get("destinations", [])
+    if not isinstance(raw_destinations, list):
+        raw_destinations = []
+    for index, item in enumerate(raw_destinations):
         parsed = _parse_destination(item)
         if parsed is not None:
             destinations.append(parsed)
+        else:
+            ident = item.get("id") if isinstance(item, dict) else None
+            transport = item.get("transport") if isinstance(item, dict) else None
+            log.warning("[Notify] ignoring damaged destination record #%d (id=%r, transport=%r); "
+                        "it is kept for repair", index, ident, transport)
+            invalid.append(item)
     commands = data.get("commands_destination")
     if not isinstance(commands, dict):
         commands = {}
+    migrated = data.get("migrated_channels")
+    if not isinstance(migrated, dict):
+        migrated = {}
     return {
         "version": VERSION,
         "destinations": destinations,
+        "invalid_destinations": invalid,
         "commands_destination": {str(k): str(v) for k, v in commands.items()
                                  if isinstance(k, str) and isinstance(v, str) and v},
-        "legacy_channels_migrated": bool(data.get("legacy_channels_migrated", False)),
+        "migrated_channels": {str(k): True for k, v in migrated.items()
+                              if isinstance(k, str) and v},
     }
 
 
 def _save(data: dict) -> None:
     payload = {
         "version": VERSION,
-        "destinations": [d.to_json() for d in data["destinations"]],
+        "destinations": [d.to_json() for d in data["destinations"]]
+                        + list(data.get("invalid_destinations", [])),
         "commands_destination": dict(data["commands_destination"]),
-        "legacy_channels_migrated": bool(data["legacy_channels_migrated"]),
+        "migrated_channels": dict(data["migrated_channels"]),
     }
     try:
         persistence._atomic_write(destinations_path(), json.dumps(payload, indent=2),
@@ -224,7 +241,6 @@ def _core_transport(key: str) -> dict:
             "active": active, "supports_image": True, "user_configuration": False,
             "scopes": ["shared"], "shareable_fields": [],
             "shared_fields": [], "user_fields": [],
-            "commands_destination_id": None,
         }
     raise DestinationError(f"Unknown core transport {key!r}")
 
@@ -263,24 +279,27 @@ def _plugin_transport(entry: dict, host_obj=None) -> dict:
     }
 
 
-def transport_catalog(host_obj=None) -> list[dict]:
+def transport_catalog(host_obj=None, *, include_admin: bool = True) -> list[dict]:
     h = _host(host_obj)
     data = _load()
     counts: dict[str, int] = {}
-    for dest in data["destinations"]:
-        counts[dest.transport] = counts.get(dest.transport, 0) + 1
+    if include_admin:
+        for dest in data["destinations"]:
+            counts[dest.transport] = counts.get(dest.transport, 0) + 1
     out: list[dict] = []
     for key in ("webpush", "mqtt"):
         meta = _core_transport(key)
-        meta["destination_count"] = counts.get(key, 0)
-        if key == "mqtt":
+        if include_admin:
+            meta["destination_count"] = counts.get(key, 0)
+        if key == "mqtt" and include_admin:
             meta["commands_destination_id"] = None
         out.append(meta)
     for entry in h.channel_catalog():
         meta = _plugin_transport(entry, h)
-        meta["destination_count"] = counts.get(meta["key"], 0)
-        if meta["key"] == TELEGRAM:
-            meta["commands_destination_id"] = data["commands_destination"].get(TELEGRAM)
+        if include_admin:
+            meta["destination_count"] = counts.get(meta["key"], 0)
+            if meta["key"] == TELEGRAM:
+                meta["commands_destination_id"] = data["commands_destination"].get(TELEGRAM)
         out.append(meta)
     return out
 
@@ -433,15 +452,13 @@ def _resolve_fields(dest: Destination, fields: tuple[manifest_mod.SettingField, 
                 shared_dest, shared_spec.shared_fields, host_obj=host_obj)[0]
     for field_def in fields:
         value: Any
-        if field_def.is_secret:
+        if shared_dest is not None and field_def.shareable:
+            value = shared_settings.get(field_def.key)
+        elif field_def.is_secret:
             value = _decrypt(dest, field_def)
-            if value is None and field_def.shareable and shared_dest is not None:
-                value = shared_settings.get(field_def.key)
         else:
             if field_def.key in dest.values:
                 value = dest.values[field_def.key]
-            elif field_def.shareable and shared_dest is not None and field_def.key in shared_settings:
-                value = shared_settings.get(field_def.key)
             elif field_def.has_default:
                 value = field_def.default
             else:
@@ -517,7 +534,8 @@ def _field_view(field_def: manifest_mod.SettingField, dest: Destination | None,
                 spec: manifest_mod.ChannelSpec | None = None,
                 shared_dest: Destination | None = None) -> dict:
     entry = _field_info(field_def)
-    entry.update({"value": "", "set": False, "error": None, "borrowed": False})
+    entry.update({"value": "", "set": False, "error": None, "borrowed": False,
+                  "fallback_set": False, "shared_value": None})
     if dest is None:
         if field_def.is_secret:
             entry["value"] = ""
@@ -547,23 +565,24 @@ def _field_view(field_def: manifest_mod.SettingField, dest: Destination | None,
                     data_mod.decrypt_secret(
                         SECRET_OWNER, _secret_scope(shared_dest.id, field_def.key),
                         shared_envelope)
-                    entry["fallback_set"] = True
-                    entry["borrowed"] = bool(
-                        dest.use_shared_credentials and not entry["set"])
+                    entry["fallback_set"] = bool(dest.use_shared_credentials)
+                    entry["borrowed"] = bool(dest.use_shared_credentials)
                 except data_mod.PluginDataError:
                     entry["fallback_set"] = False
     else:
-        entry["value"] = dest.values.get(
+        own_value = dest.values.get(
             field_def.key, field_def.default if field_def.has_default else "")
-        entry["set"] = _is_present(field_def, entry["value"])
+        borrowed_value = None
         if field_def.shareable and shared_dest is not None:
-            shared_value = shared_dest.values.get(
+            borrowed_value = shared_dest.values.get(
                 field_def.key, field_def.default if field_def.has_default else None)
-            entry["shared_value"] = shared_value
-            entry["fallback_set"] = _is_present(field_def, shared_value)
-            entry["borrowed"] = bool(
-                dest.use_shared_credentials and field_def.key not in dest.values
-                and _is_present(field_def, shared_value))
+            entry["shared_value"] = borrowed_value
+            entry["fallback_set"] = bool(dest.use_shared_credentials
+                                         and _is_present(field_def, borrowed_value))
+            entry["borrowed"] = bool(dest.use_shared_credentials
+                                     and _is_present(field_def, borrowed_value))
+        entry["value"] = (borrowed_value if entry["borrowed"] else own_value)
+        entry["set"] = _is_present(field_def, entry["value"])
     if field_def.shareable:
         entry["fallback_shared"] = True
     return entry
@@ -749,6 +768,17 @@ def create_destination(transport: str, name: str, *, owner: str = "",
         raise DestinationError(f"{meta['label']} has no shareable credentials.")
     if use_shared_credentials and not shareable:
         raise DestinationError(f"{meta['label']} has no shareable credentials.")
+    if owner != "" and use_shared_credentials:
+        spec_now = _spec_for(transport, host_obj)
+        shareable_keys = {f.key for f in (spec_now.user_fields if spec_now else ())
+                          if f.shareable}
+        if values:
+            supplied = [key for key in shareable_keys
+                        if key in values and values.get(key) not in ("", None)]
+            if supplied:
+                raise DestinationError(
+                    f"{supplied[0]!r} is shareable; while using shared credentials it "
+                    "comes from the shared destination.")
 
     with _lock:
         data = _load()
@@ -803,6 +833,37 @@ def update_destination(dest_id: str, *, owner: str | None = None,
             label = meta.get("label", dest.transport)
             spec = _spec_for(dest.transport, host_obj)
         shareable = bool(meta.get("shareable_fields"))
+        borrowers = _borrowers(data, dest.transport) if dest.owner == "" and dest.share_credentials else 0
+        if borrowers and not confirm_borrowers:
+            shareable_shared = {f.key for f in (spec.shared_fields if spec else ())
+                                if f.shareable}
+            disabled_now = enabled is False and dest.enabled
+            clearing = bool(shareable_shared.intersection(clear))
+            if values:
+                for key in shareable_shared:
+                    if key not in values:
+                        continue
+                    f_def = spec.shared_field(key) if spec else None
+                    if f_def is not None and f_def.is_secret:
+                        continue
+                    if values[key] in ("", None):
+                        clearing = True
+                        break
+            if disabled_now or clearing:
+                commands = _commands_used_by(data, dest.id)
+                raise DestinationConflict(
+                    f"{borrowers} personal destination(s) use these credentials "
+                    "and will become not configured.", borrowers=borrowers,
+                    commands=commands)
+        if (dest.owner != "" and (use_shared_credentials is True or dest.use_shared_credentials)
+                and not legacy and values and spec is not None):
+            shareable_keys = {f.key for f in spec.user_fields if f.shareable}
+            supplied = [key for key in shareable_keys
+                        if key in values and values.get(key) not in ("", None)]
+            if supplied:
+                raise DestinationError(
+                    f"{supplied[0]!r} is shareable; while using shared credentials it "
+                    "comes from the shared destination.")
         if name is not None:
             if not isinstance(name, str) or not name.strip():
                 raise DestinationError("Give the destination a name.")
@@ -1069,22 +1130,21 @@ def legacy_shared_update(transport: str, values: dict, clear: list | tuple = (),
     dest = single_shared(transport, host_obj)
     spec = _spec_for(transport, host_obj)
     fallback = _old_fallback_keys(spec) if spec else set()
+    chosen_id = dest.id if dest is not None else None
     if dest is None:
         share = bool(fallback and any(
             key in values and values.get(key) not in ("", None) for key in fallback))
-        _dest, changed = create_destination(
+        created, changed = create_destination(
             transport, meta["label"], owner="", enabled=True,
             share_credentials=share, values=values, clear=clear,
             host_obj=host_obj, legacy=True)
-        return changed
-    _dest, changed = update_destination(
-        dest.id, owner="", values=values, clear=clear, host_obj=host_obj, legacy=True)
-    fresh = get_destination(dest.id, "")
-    if fresh is not None and spec is not None and fallback and not fresh.share_credentials:
-        settings, _missing = _resolve_fields(fresh, tuple(spec.shared_fields), host_obj=host_obj)
-        if any(settings.get(key) not in ("", None) for key in fallback):
-            update_destination(dest.id, owner="", share_credentials=True,
-                               host_obj=host_obj, legacy=True)
+        chosen_id = created.id
+    else:
+        _dest, changed = update_destination(
+            dest.id, owner="", values=values, clear=clear,
+            host_obj=host_obj, legacy=True)
+    if spec is not None and spec.key == TELEGRAM and chosen_id and not commands_destination_id(TELEGRAM):
+        set_commands_destination(TELEGRAM, chosen_id, host_obj)
     return changed
 
 
@@ -1111,9 +1171,13 @@ def legacy_my_update(user: str, transport: str, enabled: bool | None = None,
             use_shared_credentials=use, values=values, clear=clear,
             host_obj=host_obj, legacy=True)
         return changed
+    shareable_keys = {f.key for f in (spec.user_fields if spec else ()) if f.shareable}
+    own_shareable = bool(values and any(
+        key in values and values.get(key) not in ("", None) for key in shareable_keys))
     _dest, changed = update_destination(
         dest.id, owner=user,
         enabled=enabled if enabled is not None else None,
+        use_shared_credentials=False if own_shareable else None,
         values=values, clear=clear, host_obj=host_obj, legacy=True)
     return changed
 
@@ -1135,25 +1199,28 @@ def _raw_secret_keys(record: dict | None) -> set[str]:
 
 
 def migrate_from_channels(found, host_obj=None) -> int:
-    """Turn old plugin-data/<id>/channels.json records into destinations once.
+    """Turn old plugin-data/<id>/channels.json records into destinations once per plugin.
 
-    The old files stay untouched for downgrade/restore.  The migration is
-    idempotent and runs again after restoring an old backup without the new
-    destinations file.
+    The old files stay untouched for downgrade/restore.  A plugin's marker is
+    set only after its old records were read and imported successfully; a
+    missing plugin or a failed record is retried on the next start.
     """
     with _lock:
         data = _load()
-        if data.get("legacy_channels_migrated"):
-            return 0
         existing_ids = {d.id for d in data["destinations"]}
+        markers = data["migrated_channels"]
         added = 0
+        changed_markers = False
         for m in found:
             spec = m.channel
-            if spec is None:
+            if spec is None or markers.get(m.id):
                 continue
             path = data_mod.plugin_data_dir(m.id) / data_mod.CHANNELS_FILE
             if not path.exists():
+                markers[m.id] = True
+                changed_markers = True
                 continue
+            ok = True
             try:
                 channel_data = data_mod.ChannelData(m.id, spec)
                 raw = channel_data._load()
@@ -1178,7 +1245,6 @@ def migrate_from_channels(found, host_obj=None) -> int:
                     shared_secrets[f.key] = shared_eff[f.key]
             shared_values = {k: v for k, v in shared_values.items() if v not in ("", None)}
 
-            # Users who relied on the old implicit fallback.
             users_value = raw.get("users")
             raw_users: dict = users_value if isinstance(users_value, dict) else {}
             relied_users: set[str] = set()
@@ -1206,9 +1272,8 @@ def migrate_from_channels(found, host_obj=None) -> int:
                     transport=spec.key, name=spec.label, owner="",
                     enabled=True, share_credentials=share_credentials)
                 existing_ids.add(dest.id)
-                fields = tuple(spec.shared_fields)
                 try:
-                    _patch_fields(dest, fields, shared_values, [], host_obj)
+                    _patch_fields(dest, tuple(spec.shared_fields), shared_values, [], host_obj)
                     for key, value in shared_secrets.items():
                         dest.secrets[key] = data_mod.encrypt_secret(
                             SECRET_OWNER, _secret_scope(dest.id, key), str(value))
@@ -1217,10 +1282,11 @@ def migrate_from_channels(found, host_obj=None) -> int:
                     shared_id = dest.id
                     added += 1
                 except Exception as e:
+                    ok = False
                     log.warning("[Notify] could not migrate shared %s destination: %s: %s",
                                 spec.key, type(e).__name__, diagnostics.redact(str(e)))
 
-            if spec.key == TELEGRAM and shared_id is not None:
+            if spec.key == TELEGRAM and shared_id is not None and not data["commands_destination"].get(TELEGRAM):
                 data["commands_destination"][TELEGRAM] = shared_id
 
             for user, record in raw_users.items():
@@ -1231,6 +1297,7 @@ def migrate_from_channels(found, host_obj=None) -> int:
                 try:
                     user_eff = channel_data.user_effective(user)
                 except Exception as e:
+                    ok = False
                     log.warning("[Notify] could not migrate %s channel for %s: %s: %s",
                                 m.id, user, type(e).__name__, diagnostics.redact(str(e)))
                     continue
@@ -1238,11 +1305,12 @@ def migrate_from_channels(found, host_obj=None) -> int:
                 values = {}
                 secrets = {}
                 for f in spec.user_fields:
+                    if use_shared and f.shareable:
+                        continue
                     if f.key in raw_vals:
                         if raw_vals[f.key] not in ("", None):
                             values[f.key] = raw_vals[f.key]
                     elif (f.key in raw_secs
-                          and not (f.shareable and use_shared and f.key in fallback)
                           and user_eff.get(f.key) is not None):
                         secrets[f.key] = user_eff[f.key]
                 dest = Destination(
@@ -1260,11 +1328,19 @@ def migrate_from_channels(found, host_obj=None) -> int:
                     data["destinations"].append(dest)
                     added += 1
                 except Exception as e:
+                    ok = False
                     log.warning("[Notify] could not migrate %s channel for %s: %s: %s",
                                 m.id, user, type(e).__name__, diagnostics.redact(str(e)))
 
-        data["legacy_channels_migrated"] = True
-        _save(data)
+            if ok:
+                markers[m.id] = True
+                changed_markers = True
+            else:
+                log.warning("[Notify] keeping %s unmigrated so it is retried next start",
+                            m.id)
+
+        if added or changed_markers:
+            _save(data)
         if added:
             log.info("[Notify] migrated %d notification destination(s) from channel storage", added)
         return added

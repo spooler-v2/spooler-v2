@@ -800,8 +800,9 @@ def setup(core):
   `PATCH/DELETE /api/my-destinations/<id>` plus `POST .../test` manage a
   person's destinations with `notify.channels`. Turning **Share credentials**
   off or deleting a sharing destination returns `409` with `borrowers` until
-  `confirm_borrowers` is passed. Secret values are never returned; a blank
-  password field means "leave unchanged".
+  `confirm_borrowers` is passed. `GET/POST /api/shared-notifications` reads and saves
+  the shared event settings on their own (no 409 when several destinations exist).
+  Secret values are never returned; a blank password field means "leave unchanged".
 - The 2.5 routes (`GET /api/notification-settings`,
   `PATCH /api/notification-settings/channels/<channel>`,
   `POST /api/integrations/<channel>/test`, `GET/PATCH /api/my-channels`,
