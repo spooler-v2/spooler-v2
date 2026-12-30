@@ -404,6 +404,21 @@ test.describe('at 360 px no control is cut off', () => {
 		}
 	});
 
+	test('in Report a bug and Add part', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/');
+		await page.getByRole('button', { name: 'Report bug' }).click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.getByLabel(/^Diagnostics/)).toHaveValue(/Spooler version/);
+		expect(await cutOff(page)).toEqual([]);
+		expect(await dialog.evaluate((d) => d.scrollWidth - d.clientWidth), 'scrolls sideways').toBeLessThanOrEqual(0);
+		await page.goto('/service');
+		await page.getByRole('link', { name: /Mock CC1/ }).first().click();
+		await page.getByRole('button', { name: 'Add part' }).first().click();
+		await expect(dialog).toBeVisible();
+		expect(await cutOff(page)).toEqual([]);
+	});
+
 	test('on Notifications event rows, the text keeps its width', async ({ page }) => {
 		await signIn(page, 'boss');
 		await page.goto('/settings/notifications');
