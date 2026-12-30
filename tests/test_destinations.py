@@ -766,27 +766,58 @@ def test_migration_retry_does_not_duplicate_successful_records(tmp_path):
     assert bad == []  # still failed, retried, never duplicated
 
 
-def test_migration_does_not_mark_a_record_with_an_undecryptable_secret(tmp_path):
+def test_migration_keeps_records_whose_secrets_cannot_be_decrypted(tmp_path):
     from plugins import data as data_mod
     user, bundled = _copy_bundled(tmp_path)
-    m = manifest_mod.load(bundled / "spooler.notify.ntfy")
+    m = manifest_mod.load(bundled / "spooler.notify.telegram")
     data = data_mod.ChannelData(m.id, m.channel)
-    data.import_shared({"url": "https://ntfy.sh", "topic": "secret-topic"},
-                       {"token": "tk_secret_token"})
+    data.shared_patch({"token": "111:secret_token", "chat_id": "-100"})
+    data.user_patch("alice", enabled=True, values={"chat_id": "42"})
     key = data_mod.instance_key_path()
     key_bytes = key.read_bytes()
     key.unlink()
     destinations.migrate_from_channels([m])
-    assert [d for d in destinations.shared_destinations() if d.transport == "ntfy"] == []
+    shared = [d for d in destinations.shared_destinations() if d.transport == "telegram"]
+    assert len(shared) == 1
+    assert shared[0].values.get("chat_id") == "-100"
+    assert "token" not in shared[0].secrets
+    assert shared[0].share_credentials is True
+    assert destinations.commands_destination_id("telegram") == shared[0].id
+    alice = [d for d in destinations.personal_destinations("alice") if d.transport == "telegram"]
+    assert len(alice) == 1 and alice[0].values.get("chat_id") == "42"
+    assert alice[0].use_shared_credentials is True
+    # The record is marked migrated: restoring the old key does not add duplicates or resurrect it.
     key.write_bytes(key_bytes)
     destinations.migrate_from_channels([m])
-    shared = [d for d in destinations.shared_destinations() if d.transport == "ntfy"]
-    assert len(shared) == 1
+    again = [d for d in destinations.shared_destinations() if d.transport == "telegram"]
+    assert len(again) == 1
+    assert "token" not in again[0].secrets
+
+
+def test_migration_does_not_choose_commands_destination_again_after_restart(
+        tmp_path, monkeypatch):
+    user, bundled = _copy_bundled(tmp_path)
+    m = manifest_mod.load(bundled / "spooler.notify.telegram")
     from plugins import data as data_mod
-    assert data_mod.decrypt_secret(
-        destinations.SECRET_OWNER,
-        destinations._secret_scope(shared[0].id, "token"),
-        shared[0].secrets["token"]) == "tk_secret_token"
+    old = data_mod.ChannelData(m.id, m.channel)
+    old.shared_patch({"token": "111:shared", "chat_id": "-100"})
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    monkeypatch.setattr(host_mod, "host", h)
+    asyncio.run(h.load_all())
+    first = next(d for d in destinations.shared_destinations(host_obj=h)
+                 if d.transport == "telegram")
+    assert destinations.commands_destination_id("telegram") == first.id
+    # A second shared Telegram destination exists and the admin deletes the chosen one.
+    destinations.create_destination(
+        "telegram", "Second", owner="", host_obj=h,
+        values={"token": "222:second", "chat_id": "-200"})
+    destinations.delete_destination(first.id, owner="", host_obj=h)
+    assert destinations.commands_destination_id("telegram") is None
+    h2 = host_mod.PluginHost(user, bundled_directory=bundled,
+                             long_timeout=1.0, short_timeout=1.0)
+    asyncio.run(h2.load_all())
+    assert destinations.commands_destination_id("telegram") is None
 
 
 def test_restoring_an_old_backup_clears_destinations_so_legacy_files_are_read(

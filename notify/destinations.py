@@ -1270,15 +1270,12 @@ def migrate_from_channels(found, host_obj=None) -> int:
             shared_secrets_raw = shared_raw.get("secrets")
             shared_secret_keys = (set(shared_secrets_raw.keys())
                                   if isinstance(shared_secrets_raw, dict) else set())
-            # A stored secret that cannot be decrypted must not be silently dropped
-            # and marked migrated: leave the whole plugin for the next start.
             unreadable = [f.key for f in spec.shared_fields
                           if f.is_secret and f.key in shared_secret_keys
                           and shared_eff.get(f.key) is None]
             if unreadable:
                 log.warning("[Notify] %s channel secret %r could not be decrypted; "
-                            "leaving it for retry", m.id, unreadable[0])
-                continue
+                            "migrating the record without it", m.id, unreadable[0])
 
             users_value = raw.get("users")
             raw_users: dict = users_value if isinstance(users_value, dict) else {}
@@ -1291,6 +1288,12 @@ def migrate_from_channels(found, host_obj=None) -> int:
                     shared_secrets[f.key] = shared_eff[f.key]
             shared_values = {k: v for k, v in shared_values.items() if v not in ("", None)}
 
+            def shared_has_value(key: str, eff=shared_eff, keys=shared_secret_keys,
+                                 raw=shared_raw_values) -> bool:
+                return (eff.get(key) not in (None, "")
+                        or key in keys
+                        or (key in raw and raw[key] not in ("", None)))
+
             relied_users: set[str] = set()
             for user, record in raw_users.items():
                 if not isinstance(record, dict):
@@ -1300,18 +1303,17 @@ def migrate_from_channels(found, host_obj=None) -> int:
                 for key in fallback:
                     shared_field = next((f for f in spec.shared_fields if f.key == key), None)
                     if (key not in raw_vals and key not in raw_secs
-                            and shared_field is not None
-                            and shared_eff.get(key) is not None):
+                            and shared_field is not None and shared_has_value(key)):
                         relied_users.add(user)
 
-            fallback_configured = any(
-                shared_eff.get(key) not in (None, "") for key in fallback)
+            fallback_configured = any(shared_has_value(key) for key in fallback)
             share_credentials = bool(fallback and fallback_configured)
             if relied_users:
                 share_credentials = True
 
             if not marker["shared"]:
-                if shared_values or shared_secrets:
+                migrated_shared_id = None
+                if shared_values or shared_secrets or shared_raw_values or shared_secret_keys:
                     dest = Destination(
                         id=_new_id(existing_ids),
                         transport=spec.key, name=spec.label, owner="",
@@ -1324,6 +1326,7 @@ def migrate_from_channels(found, host_obj=None) -> int:
                                 SECRET_OWNER, _secret_scope(dest.id, key), str(value))
                             diagnostics.register_plugin_secret(str(value))
                         data["destinations"].append(dest)
+                        migrated_shared_id = dest.id
                         marker["shared"] = True
                         added += 1
                         changed = True
@@ -1333,12 +1336,11 @@ def migrate_from_channels(found, host_obj=None) -> int:
                 else:
                     marker["shared"] = True
                     changed = True
-
-            if spec.key == TELEGRAM and not data["commands_destination"].get(TELEGRAM):
-                chosen = next((d.id for d in data["destinations"]
-                               if d.owner == "" and d.transport == TELEGRAM), None)
-                if chosen is not None:
-                    data["commands_destination"][TELEGRAM] = chosen
+                # Telegram commands follow the destination migrated from today's channel,
+                # only in the start where that shared record was migrated.
+                if (spec.key == TELEGRAM and migrated_shared_id is not None
+                        and not data["commands_destination"].get(TELEGRAM)):
+                    data["commands_destination"][TELEGRAM] = migrated_shared_id
                     changed = True
 
             for user, record in raw_users.items():
@@ -1346,27 +1348,9 @@ def migrate_from_channels(found, host_obj=None) -> int:
                     continue
                 raw_vals = _raw_record_values(record)
                 raw_secs = _raw_secret_keys(record)
-                try:
-                    user_eff = channel_data.user_effective(user)
-                    # Check this user's own encrypted secrets directly, not via fallback.
-                    secrets_value = record.get("secrets")
-                    user_secrets_raw: dict = (secrets_value
-                                              if isinstance(secrets_value, dict) else {})
-                    bad_secret = next(
-                        (f.key for f in spec.user_fields
-                         if f.is_secret and f.key in raw_secs
-                         and channel_data._secret_effective(
-                             channel_data._user_scope(user, f.key), f,
-                             user_secrets_raw) is None),
-                        None)
-                except Exception as e:
-                    log.warning("[Notify] could not migrate %s channel for %s: %s: %s",
-                                m.id, user, type(e).__name__, diagnostics.redact(str(e)))
-                    continue
-                if bad_secret is not None:
-                    log.warning("[Notify] %s channel secret %r for %s could not be decrypted; "
-                                "leaving it for retry", m.id, bad_secret, user)
-                    continue
+                secrets_value = record.get("secrets")
+                user_secrets_raw: dict = (secrets_value
+                                          if isinstance(secrets_value, dict) else {})
                 use_shared = user in relied_users
                 values = {}
                 secrets = {}
@@ -1376,9 +1360,22 @@ def migrate_from_channels(found, host_obj=None) -> int:
                     if f.key in raw_vals:
                         if raw_vals[f.key] not in ("", None):
                             values[f.key] = raw_vals[f.key]
-                    elif (f.key in raw_secs
-                          and user_eff.get(f.key) is not None):
-                        secrets[f.key] = user_eff[f.key]
+                    elif f.key in raw_secs:
+                        try:
+                            own_value = channel_data._secret_effective(
+                                channel_data._user_scope(user, f.key), f,
+                                user_secrets_raw)
+                        except Exception as e:
+                            log.warning("[Notify] could not read %s secret %r for %s: %s: %s",
+                                        m.id, f.key, user, type(e).__name__,
+                                        diagnostics.redact(str(e)))
+                            own_value = None
+                        if own_value is not None:
+                            secrets[f.key] = own_value
+                        else:
+                            log.warning("[Notify] %s channel secret %r for %s could not be "
+                                        "decrypted; migrating the record without it",
+                                        m.id, f.key, user)
                 dest = Destination(
                     id=_new_id(existing_ids),
                     transport=spec.key, name=spec.label, owner=user,
