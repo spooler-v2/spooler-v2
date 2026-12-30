@@ -33,3 +33,13 @@ it('does not keep asking when nobody is signed in', async () => {
 	await vi.advanceTimersByTimeAsync(60_000);
 	expect(asked(fetch)).toBe(1);
 });
+
+it('asks again after an answer that is not JSON, as from a proxy, and only once at a time', async () => {
+	const fetch = vi.fn(async (url: string): Promise<Response> => (url !== '/api/features' ? new Response('{}') : asked(fetch) <= 3 ? new Response('<html>', { status: 200 }) : on()));
+	vi.stubGlobal('fetch', fetch);
+	await Promise.all([live.loadFeatures(), live.loadFeatures(), live.loadFeatures()]);
+	await vi.advanceTimersByTimeAsync(5000);
+	expect(live.features.print_requests?.enabled).toBe(true);
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect(asked(fetch)).toBe(4);
+});
