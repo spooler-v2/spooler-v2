@@ -377,6 +377,8 @@ const cutOff = (page: Page) =>
 	});
 
 test.describe('at 360 px no control is cut off', () => {
+	test.use({ serviceWorkers: 'block' });
+
 	test.use({ viewport: { width: 360, height: 800 } });
 
 	test('on Users and roles', async ({ page }) => {
@@ -417,6 +419,19 @@ test.describe('at 360 px no control is cut off', () => {
 		await page.getByRole('button', { name: 'Add part' }).first().click();
 		await expect(dialog).toBeVisible();
 		expect(await cutOff(page)).toEqual([]);
+	});
+
+	test('in a question about something with a long name', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/users', async (route) => {
+			const res = await route.fetch();
+			await route.fulfill({ response: res, body: (await res.text()).replaceAll('emma', 'a_long_name_'.repeat(5)) });
+		});
+		await page.goto('/settings/users');
+		await page.getByRole('button', { name: 'Delete', exact: true }).last().click();
+		const question = page.getByRole('alertdialog');
+		await expect(question).toContainText('a_long_name_');
+		expect(await question.evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(0);
 	});
 
 	test('on Notifications event rows, the text keeps its width', async ({ page }) => {
