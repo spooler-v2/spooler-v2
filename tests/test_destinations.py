@@ -743,6 +743,52 @@ def test_migration_retries_a_plugin_that_was_missing_on_the_first_start(tmp_path
     assert destinations.resolve(ntfy[0], h2)[0]["topic"] == "legacy-topic"
 
 
+def test_migration_retry_does_not_duplicate_successful_records(tmp_path):
+    user, bundled = _copy_bundled(tmp_path)
+    old_file = persistence.DATA_DIR / "plugin-data" / "spooler.notify.ntfy" / "channels.json"
+    old_file.parent.mkdir(parents=True, exist_ok=True)
+    old_file.write_text(json.dumps({
+        "shared": {"values": {"url": "https://ntfy.sh", "topic": "shared"}, "secrets": {}},
+        "users": {
+            "alice": {"enabled": True, "values": {"topic": "good"}, "secrets": {}},
+            "bad": {"enabled": True, "values": {"url": "no-scheme", "topic": "bad"}, "secrets": {}},
+        },
+    }))
+    for _ in range(3):
+        h = host_mod.PluginHost(user, bundled_directory=bundled,
+                                long_timeout=1.0, short_timeout=1.0)
+        asyncio.run(h.load_all())
+    shared = [d for d in destinations.shared_destinations() if d.transport == "ntfy"]
+    good = [d for d in destinations.personal_destinations("alice") if d.transport == "ntfy"]
+    bad = [d for d in destinations.personal_destinations("bad") if d.transport == "ntfy"]
+    assert len(shared) == 1
+    assert len(good) == 1 and good[0].values.get("topic") == "good"
+    assert bad == []  # still failed, retried, never duplicated
+
+
+def test_migration_does_not_mark_a_record_with_an_undecryptable_secret(tmp_path):
+    from plugins import data as data_mod
+    user, bundled = _copy_bundled(tmp_path)
+    m = manifest_mod.load(bundled / "spooler.notify.ntfy")
+    data = data_mod.ChannelData(m.id, m.channel)
+    data.import_shared({"url": "https://ntfy.sh", "topic": "secret-topic"},
+                       {"token": "tk_secret_token"})
+    key = data_mod.instance_key_path()
+    key_bytes = key.read_bytes()
+    key.unlink()
+    destinations.migrate_from_channels([m])
+    assert [d for d in destinations.shared_destinations() if d.transport == "ntfy"] == []
+    key.write_bytes(key_bytes)
+    destinations.migrate_from_channels([m])
+    shared = [d for d in destinations.shared_destinations() if d.transport == "ntfy"]
+    assert len(shared) == 1
+    from plugins import data as data_mod
+    assert data_mod.decrypt_secret(
+        destinations.SECRET_OWNER,
+        destinations._secret_scope(shared[0].id, "token"),
+        shared[0].secrets["token"]) == "tk_secret_token"
+
+
 def test_restoring_an_old_backup_clears_destinations_so_legacy_files_are_read(
         bundled_channel_host):
     from plugins import data as data_mod

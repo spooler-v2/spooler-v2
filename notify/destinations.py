@@ -155,17 +155,29 @@ def _load() -> dict:
     commands = data.get("commands_destination")
     if not isinstance(commands, dict):
         commands = {}
-    migrated = data.get("migrated_channels")
-    if not isinstance(migrated, dict):
-        migrated = {}
+    migrated_raw = data.get("migrated_channels")
+    migrated: dict[str, object] = {}
+    if isinstance(migrated_raw, dict):
+        for plugin_id, value in migrated_raw.items():
+            if not isinstance(plugin_id, str):
+                continue
+            if value is True:
+                migrated[plugin_id] = True
+                continue
+            if isinstance(value, dict):
+                users_raw = value.get("users")
+                users_map = {str(u): True for u, done in (users_raw.items()
+                                                         if isinstance(users_raw, dict) else ())
+                             if isinstance(u, str) and done}
+                migrated[plugin_id] = {"shared": bool(value.get("shared")),
+                                       "users": users_map}
     return {
         "version": VERSION,
         "destinations": destinations,
         "invalid_destinations": invalid,
         "commands_destination": {str(k): str(v) for k, v in commands.items()
                                  if isinstance(k, str) and isinstance(v, str) and v},
-        "migrated_channels": {str(k): True for k, v in migrated.items()
-                              if isinstance(k, str) and v},
+        "migrated_channels": migrated,
     }
 
 
@@ -1198,29 +1210,48 @@ def _raw_secret_keys(record: dict | None) -> set[str]:
     return set(raw.keys()) if isinstance(raw, dict) else set()
 
 
-def migrate_from_channels(found, host_obj=None) -> int:
-    """Turn old plugin-data/<id>/channels.json records into destinations once per plugin.
+def _migration_marker(value: object) -> dict | bool | None:
+    if value is True:
+        return True
+    if isinstance(value, dict):
+        users = value.get("users")
+        return {"shared": bool(value.get("shared")),
+                "users": {str(u): True for u, done in (users.items()
+                                                       if isinstance(users, dict) else ())
+                          if isinstance(u, str) and done}}
+    return None
 
-    The old files stay untouched for downgrade/restore.  A plugin's marker is
-    set only after its old records were read and imported successfully; a
-    missing plugin or a failed record is retried on the next start.
+
+def migrate_from_channels(found, host_obj=None) -> int:
+    """Turn old plugin-data/<id>/channels.json records into destinations once per record.
+
+    Markers in ``notification-destinations.json`` are per plugin, shared record
+    and user record. A marker is set only after that record was read and
+    imported successfully, so a missing plugin or a failed record is retried
+    on the next start without duplicating the records that already succeeded.
     """
     with _lock:
         data = _load()
         existing_ids = {d.id for d in data["destinations"]}
         markers = data["migrated_channels"]
         added = 0
-        changed_markers = False
+        changed = False
         for m in found:
             spec = m.channel
-            if spec is None or markers.get(m.id):
+            if spec is None:
                 continue
+            previous = markers.get(m.id)
+            if previous is True:
+                continue
+            marker = _migration_marker(previous) or {"shared": False, "users": {}}
+            assert isinstance(marker, dict)
+            markers[m.id] = marker
             path = data_mod.plugin_data_dir(m.id) / data_mod.CHANNELS_FILE
             if not path.exists():
-                markers[m.id] = True
-                changed_markers = True
+                if not marker["shared"]:
+                    marker["shared"] = True
+                    changed = True
                 continue
-            ok = True
             try:
                 channel_data = data_mod.ChannelData(m.id, spec)
                 raw = channel_data._load()
@@ -1236,6 +1267,21 @@ def migrate_from_channels(found, host_obj=None) -> int:
             shared_values_value = shared_raw.get("values")
             shared_raw_values: dict = (shared_values_value
                                        if isinstance(shared_values_value, dict) else {})
+            shared_secrets_raw = shared_raw.get("secrets")
+            shared_secret_keys = (set(shared_secrets_raw.keys())
+                                  if isinstance(shared_secrets_raw, dict) else set())
+            # A stored secret that cannot be decrypted must not be silently dropped
+            # and marked migrated: leave the whole plugin for the next start.
+            unreadable = [f.key for f in spec.shared_fields
+                          if f.is_secret and f.key in shared_secret_keys
+                          and shared_eff.get(f.key) is None]
+            if unreadable:
+                log.warning("[Notify] %s channel secret %r could not be decrypted; "
+                            "leaving it for retry", m.id, unreadable[0])
+                continue
+
+            users_value = raw.get("users")
+            raw_users: dict = users_value if isinstance(users_value, dict) else {}
             shared_values = {}
             shared_secrets = {}
             for f in spec.shared_fields:
@@ -1245,8 +1291,6 @@ def migrate_from_channels(found, host_obj=None) -> int:
                     shared_secrets[f.key] = shared_eff[f.key]
             shared_values = {k: v for k, v in shared_values.items() if v not in ("", None)}
 
-            users_value = raw.get("users")
-            raw_users: dict = users_value if isinstance(users_value, dict) else {}
             relied_users: set[str] = set()
             for user, record in raw_users.items():
                 if not isinstance(record, dict):
@@ -1265,41 +1309,63 @@ def migrate_from_channels(found, host_obj=None) -> int:
             share_credentials = bool(fallback and fallback_configured)
             if relied_users:
                 share_credentials = True
-            shared_id = None
-            if shared_values or shared_secrets:
-                dest = Destination(
-                    id=_new_id(existing_ids),
-                    transport=spec.key, name=spec.label, owner="",
-                    enabled=True, share_credentials=share_credentials)
-                existing_ids.add(dest.id)
-                try:
-                    _patch_fields(dest, tuple(spec.shared_fields), shared_values, [], host_obj)
-                    for key, value in shared_secrets.items():
-                        dest.secrets[key] = data_mod.encrypt_secret(
-                            SECRET_OWNER, _secret_scope(dest.id, key), str(value))
-                        diagnostics.register_plugin_secret(str(value))
-                    data["destinations"].append(dest)
-                    shared_id = dest.id
-                    added += 1
-                except Exception as e:
-                    ok = False
-                    log.warning("[Notify] could not migrate shared %s destination: %s: %s",
-                                spec.key, type(e).__name__, diagnostics.redact(str(e)))
 
-            if spec.key == TELEGRAM and shared_id is not None and not data["commands_destination"].get(TELEGRAM):
-                data["commands_destination"][TELEGRAM] = shared_id
+            if not marker["shared"]:
+                if shared_values or shared_secrets:
+                    dest = Destination(
+                        id=_new_id(existing_ids),
+                        transport=spec.key, name=spec.label, owner="",
+                        enabled=True, share_credentials=share_credentials)
+                    existing_ids.add(dest.id)
+                    try:
+                        _patch_fields(dest, tuple(spec.shared_fields), shared_values, [], host_obj)
+                        for key, value in shared_secrets.items():
+                            dest.secrets[key] = data_mod.encrypt_secret(
+                                SECRET_OWNER, _secret_scope(dest.id, key), str(value))
+                            diagnostics.register_plugin_secret(str(value))
+                        data["destinations"].append(dest)
+                        marker["shared"] = True
+                        added += 1
+                        changed = True
+                    except Exception as e:
+                        log.warning("[Notify] could not migrate shared %s destination: %s: %s",
+                                    spec.key, type(e).__name__, diagnostics.redact(str(e)))
+                else:
+                    marker["shared"] = True
+                    changed = True
+
+            if spec.key == TELEGRAM and not data["commands_destination"].get(TELEGRAM):
+                chosen = next((d.id for d in data["destinations"]
+                               if d.owner == "" and d.transport == TELEGRAM), None)
+                if chosen is not None:
+                    data["commands_destination"][TELEGRAM] = chosen
+                    changed = True
 
             for user, record in raw_users.items():
-                if not isinstance(record, dict):
+                if not isinstance(record, dict) or marker["users"].get(user):
                     continue
                 raw_vals = _raw_record_values(record)
                 raw_secs = _raw_secret_keys(record)
                 try:
                     user_eff = channel_data.user_effective(user)
+                    # Check this user's own encrypted secrets directly, not via fallback.
+                    secrets_value = record.get("secrets")
+                    user_secrets_raw: dict = (secrets_value
+                                              if isinstance(secrets_value, dict) else {})
+                    bad_secret = next(
+                        (f.key for f in spec.user_fields
+                         if f.is_secret and f.key in raw_secs
+                         and channel_data._secret_effective(
+                             channel_data._user_scope(user, f.key), f,
+                             user_secrets_raw) is None),
+                        None)
                 except Exception as e:
-                    ok = False
                     log.warning("[Notify] could not migrate %s channel for %s: %s: %s",
                                 m.id, user, type(e).__name__, diagnostics.redact(str(e)))
+                    continue
+                if bad_secret is not None:
+                    log.warning("[Notify] %s channel secret %r for %s could not be decrypted; "
+                                "leaving it for retry", m.id, bad_secret, user)
                     continue
                 use_shared = user in relied_users
                 values = {}
@@ -1326,20 +1392,14 @@ def migrate_from_channels(found, host_obj=None) -> int:
                             SECRET_OWNER, _secret_scope(dest.id, key), str(value))
                         diagnostics.register_plugin_secret(str(value))
                     data["destinations"].append(dest)
+                    marker["users"][user] = True
                     added += 1
+                    changed = True
                 except Exception as e:
-                    ok = False
                     log.warning("[Notify] could not migrate %s channel for %s: %s: %s",
                                 m.id, user, type(e).__name__, diagnostics.redact(str(e)))
 
-            if ok:
-                markers[m.id] = True
-                changed_markers = True
-            else:
-                log.warning("[Notify] keeping %s unmigrated so it is retried next start",
-                            m.id)
-
-        if added or changed_markers:
+        if changed:
             _save(data)
         if added:
             log.info("[Notify] migrated %d notification destination(s) from channel storage", added)
