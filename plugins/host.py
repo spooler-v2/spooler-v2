@@ -597,7 +597,7 @@ class PluginHost:
             "refused": refused,
         }
 
-    def _is_spoolers_own(self, path: Path) -> bool:
+    def is_spoolers_own(self, path: Path) -> bool:
         """Without Docker, DATA_DIR/plugins is the source package. Its folders are not
         broken plugins, and removing one as such would delete the bundled drivers."""
         return path.name == "__pycache__" or path.resolve() == self.bundled_directory.resolve()
@@ -612,7 +612,7 @@ class PluginHost:
             for path in sorted(root.iterdir()):
                 if not path.is_dir() or path.name.startswith("."):
                     continue
-                if source == "user" and self._is_spoolers_own(path):
+                if source == "user" and self.is_spoolers_own(path):
                     continue
                 try:
                     m = manifest_mod.load(

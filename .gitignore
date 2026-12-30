@@ -52,10 +52,15 @@ raw/
 /snapshots/
 /drivers/
 /plugin-data/
+/plugin-state.json
+# Half-written files a crash can leave; some hold passwords.
+/auth.tmp
+/.*.tmp
 # Which version of a plugin ran last; the plugin host writes it beside the plugin.
 .spooler-plugin
-# An installed plugin's folder is its id, which has a dot; Spooler's own folders there have none.
-/plugins/*.*/
+# Every folder here is an installed plugin, except the ones Spooler ships.
+/plugins/*/
+!/plugins/bundled/
 # Local-only working notes (not for the public repo)
 obico-protokoll-notat.md
 memory/
