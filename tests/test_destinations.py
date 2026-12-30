@@ -452,13 +452,20 @@ def test_legacy_shims_do_not_force_borrowing_or_sharing_before_configured(
                if d.transport == "telegram")
     assert own.use_shared_credentials is False
     assert destinations.resolve(own)[0]["token"] == "222:own-token"
-    # Once the old shared API saves the shared bot token, it turns sharing on.
+    # Existing sharing stays off until an admin explicitly turns it on again;
+    # a shared destination created with its token starts sharing for old-UI fallback.
     status, _ = _call("PATCH", "/api/notification-settings/channels/telegram", boss,
                       {"values": {"token": "111:shared-token"}})
     assert status == 200
     shared = next(d for d in destinations.shared_destinations()
                   if d.transport == "telegram")
-    assert shared.share_credentials is True
+    assert shared.share_credentials is False
+    personal_view = destinations.describe(own)
+    token_field = next(f for f in personal_view["fields"] if f["key"] == "token")
+    assert token_field["fallback_set"] is False
+    status, _ = _call("PATCH", f"/api/destinations/{shared.id}", boss,
+                      {"share_credentials": True})
+    assert status == 200
     # A new destination created without its own token still uses the old fallback.
     users.create_user("sam", "secret1", "operator")
     sam = auth._create_session("sam")
@@ -676,3 +683,169 @@ def test_destinations_backup_keeps_secrets_encrypted_and_restores(bundled_channe
     backup.restore_from_zip(zip_path)
     restored = next(d for d in destinations.shared_destinations() if d.id == dest.id)
     assert destinations.resolve(restored)[0]["token"] == "tk_backup_secret"
+
+
+def test_borrower_shareable_fields_always_come_from_the_shared_destination(
+        bundled_channel_host, login):
+    boss, kid = login["boss"], login["kid"]
+    status, shared_data = _create(boss, "ntfy", "Shared", share_credentials=True,
+                                  values={"url": "https://shared.example", "topic": "shared",
+                                          "token": "tk_shared_token"})
+    assert status == 200
+    shared_id = shared_data["destination"]["id"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Mine", "use_shared_credentials": True,
+        "values": {"url": "https://attacker.example", "topic": "mine",
+                   "token": "tk_attacker_token"}})
+    assert status == 400 and "shareable" in data["error"].lower()
+    # Even a destination with stored own shareable values ignores them while borrowing.
+    status, own_data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Own first",
+        "values": {"url": "https://attacker.example", "topic": "mine",
+                   "token": "tk_attacker_token"}})
+    assert status == 200
+    own_id = own_data["destination"]["id"]
+    status, data = _call("PATCH", f"/api/my-destinations/{own_id}", kid,
+                         {"use_shared_credentials": True})
+    assert status == 200, data
+    personal = destinations.get_destination(own_id, "kid")
+    assert personal is not None
+    settings, configured, _reason = destinations.resolve(personal)
+    assert configured
+    assert settings["url"] == "https://shared.example"
+    assert settings["token"] == "tk_shared_token"
+    assert settings["topic"] == "mine"
+
+
+def test_migration_retries_a_plugin_that_was_missing_on_the_first_start(tmp_path):
+    user, bundled = _copy_bundled(tmp_path)
+    real_bundled = host_mod.bundled_plugins_dir()
+    ntfy_dir = bundled / "spooler.notify.ntfy"
+    saved = tmp_path / "saved-ntfy"
+    shutil.move(str(ntfy_dir), str(saved))
+    old_file = persistence.DATA_DIR / "plugin-data" / "spooler.notify.ntfy" / "channels.json"
+    old_file.parent.mkdir(parents=True, exist_ok=True)
+    old_file.write_text(json.dumps({
+        "shared": {"values": {"topic": "legacy-topic"}, "secrets": {}}, "users": {}}))
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    asyncio.run(h.load_all())
+    assert not [d for d in destinations.shared_destinations(host_obj=h)
+                if d.transport == "ntfy"]
+    # The plugin comes back on the next start; its old channel is migrated then.
+    shutil.copytree(real_bundled / "spooler.notify.ntfy", ntfy_dir)
+    h2 = host_mod.PluginHost(user, bundled_directory=bundled,
+                             long_timeout=1.0, short_timeout=1.0)
+    asyncio.run(h2.load_all())
+    ntfy = [d for d in destinations.shared_destinations(host_obj=h2)
+            if d.transport == "ntfy"]
+    assert len(ntfy) == 1
+    assert destinations.resolve(ntfy[0], h2)[0]["topic"] == "legacy-topic"
+
+
+def test_restoring_an_old_backup_clears_destinations_so_legacy_files_are_read(
+        bundled_channel_host):
+    from plugins import data as data_mod
+    m = host_mod.PluginHost()
+    # Write an old-style plugin channel file, then back everything up (no destinations file yet).
+    data = data_mod.ChannelData("spooler.notify.ntfy",
+                                manifest_mod.load(host_mod.bundled_plugins_dir() /
+                                                  "spooler.notify.ntfy").channel)
+    data.import_shared({"topic": "from-backup"}, {})
+    old_zip = persistence.DATA_DIR / "old.zip"
+    backup.create_backup_zip(old_zip, include_secrets=True)
+    # Now the live data has destinations (the current file).
+    dest, _ = destinations.create_destination("ntfy", "Current", owner="", values={"topic": "cur"})
+    assert destinations.destinations_path().exists()
+    backup.restore_from_zip(old_zip)
+    assert not destinations.destinations_path().exists()
+    # Next start migrates the restored old channel file into destinations.
+    h = host_mod.PluginHost()
+    destinations.migrate_from_channels([manifest_mod.load(
+        host_mod.bundled_plugins_dir() / "spooler.notify.ntfy")])
+    restored = [d for d in destinations.shared_destinations() if d.transport == "ntfy"]
+    assert len(restored) == 1
+    assert destinations.resolve(restored[0])[0]["topic"] == "from-backup"
+    assert all(d.id != dest.id for d in restored)
+
+
+def test_legacy_telegram_save_chooses_its_shared_destination_for_commands(
+        bundled_channel_host, login):
+    boss = login["boss"]
+    status, data = _call("PATCH", "/api/notification-settings/channels/telegram", boss,
+                         {"values": {"token": "111:shared-token", "chat_id": "-100"}})
+    assert status == 200
+    shared = next(d for d in destinations.shared_destinations() if d.transport == "telegram")
+    assert destinations.commands_destination_id("telegram") == shared.id
+    assert destinations.channel_shared_settings("telegram")["token"] == "111:shared-token"
+    # After an admin turns sharing off, another old-endpoint save keeps it off.
+    status, _ = _call("PATCH", f"/api/destinations/{shared.id}", boss,
+                      {"share_credentials": False, "confirm_borrowers": True})
+    assert status == 200
+    status, _ = _call("PATCH", "/api/notification-settings/channels/telegram", boss,
+                      {"values": {"thread_id": "7"}})
+    assert status == 200
+    refreshed = next(d for d in destinations.shared_destinations() if d.id == shared.id)
+    assert refreshed.share_credentials is False
+
+
+def test_disabling_or_clearing_a_sharing_destination_requires_confirmation(
+        bundled_channel_host, login):
+    boss, kid = login["boss"], login["kid"]
+    status, shared = _create(boss, "telegram", "Shared", share_credentials=True,
+                             values={"token": "111:shared", "chat_id": "-100"})
+    shared_id = shared["destination"]["id"]
+    status, personal = _call("POST", "/api/my-destinations", kid, {
+        "transport": "telegram", "name": "Mine", "use_shared_credentials": True,
+        "values": {"chat_id": "42"}})
+    assert status == 200
+    status, data = _call("PATCH", f"/api/destinations/{shared_id}", boss,
+                         {"enabled": False})
+    assert status == 409 and data["borrowers"] == 1
+    status, data = _call("PATCH", f"/api/destinations/{shared_id}", boss,
+                         {"clear": ["token"]})
+    assert status == 409 and data["borrowers"] == 1
+    status, _ = _call("PATCH", f"/api/destinations/{shared_id}", boss,
+                      {"clear": ["token"], "confirm_borrowers": True})
+    assert status == 200
+    personal_dest = destinations.get_destination(personal["destination"]["id"], "kid")
+    assert destinations.resolve(personal_dest)[1] is False
+
+
+def test_damaged_destination_records_are_logged_and_preserved(bundled_channel_host, caplog):
+    destinations.create_destination("ntfy", "Good", owner="", values={"topic": "ok"})
+    raw = json.loads(destinations.destinations_path().read_text())
+    damaged = {"id": "dst_broken", "transport": "ntfy"}
+    raw["destinations"].append(damaged)
+    destinations.destinations_path().write_text(json.dumps(raw))
+    with caplog.at_level("WARNING"):
+        destinations.create_destination("ntfy", "Second", owner="", values={"topic": "two"})
+    saved = json.loads(destinations.destinations_path().read_text())
+    assert any(d == damaged for d in saved["destinations"])
+    assert "dst_broken" in caplog.text
+
+
+def test_transports_hide_admin_counts_and_commands_choice_from_non_admins(
+        bundled_channel_host, login):
+    status, data = _call("GET", "/api/transports", login["kid"])
+    assert status == 200
+    for t in data["transports"]:
+        assert "destination_count" not in t
+        assert "commands_destination_id" not in t
+    status, data = _call("GET", "/api/transports", login["boss"])
+    assert status == 200
+    assert "destination_count" in data["transports"][0]
+
+
+def test_shared_notifications_rejects_unknown_events_and_non_booleans(
+        bundled_channel_host, login):
+    boss = login["boss"]
+    status, data = _call("POST", "/api/shared-notifications", boss,
+                         {"events": {"nope": {"enabled": True}}})
+    assert status == 400 and "unknown event" in data["error"]
+    status, data = _call("POST", "/api/shared-notifications", boss,
+                         {"events": {"finished": {"enabled": "false"}}})
+    assert status == 400 and "enabled must be true or false" in data["error"]
+    status, data = _call("POST", "/api/shared-notifications", boss,
+                         {"events": {"layer": {"enabled": True, "layer": "1"}}})
+    assert status == 400 and "layer" in data["error"]
