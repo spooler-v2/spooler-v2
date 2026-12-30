@@ -63,7 +63,7 @@ Tap your name at the bottom of the side menu to open your **Me** page, your own 
 
 Settings is grouped into **Personal** (Account, Appearance, Notifications), **Printers** (Printers, Buttons), **Integrations** (MQTT, Spoolman, Slicer & print requests, Camera & monitoring, Shared destinations), **Access** (Users and roles, API access) and **System** (Plugins, Optional modules, Backup, Storage, Forensics & diagnostics, Server). On a wide screen the groups stay beside the page; on a phone, Settings opens the grouped list and each page has a back arrow.
 
-- **Account** changes your password (asking for your current password first) and shows how many devices are signed in, with **Sign out the others** to end your sessions everywhere else.
+- **Account** changes your password (asking for your current password first) and shows how many devices are signed in, with **Sign out the others** to end your sessions everywhere else. A sign-in lasts 30 days, but restarting or updating Spooler signs everyone out.
 - **Appearance** picks **System**, **Light** or **Dark** for this browser; other devices keep their own choice.
 - **Notifications** has your own destinations (browser push devices and personal destinations) and your personal event choices. **Shared destinations** is where an admin sets up shared targets and the events they receive.
 
