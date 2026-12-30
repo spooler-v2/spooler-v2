@@ -26,7 +26,7 @@ Notifications go to named **destinations**. Each destination picks a transport a
 | **Mattermost** | Plugin `spooler.notify.mattermost` | An incoming webhook for the channel (**Integrations → Incoming Webhooks**). Its address contains `/hooks/`. Text only: Mattermost webhooks take no pictures. |
 | **Webhook** | Plugin `spooler.notify.webhook` | An address. Every notification is sent there as JSON (`POST`). The [API page](api.md#webhook-payload) describes the payload. |
 
-Tokens and webhook addresses are stored encrypted in Spooler's notification destinations file and never shown again in the interface. Each destination has a **Send test** button and its own **Save**.
+Tokens and webhook addresses are stored encrypted in Spooler's notification destinations file and never shown again in the interface. Each destination has **Send test**, **Save**, **Rename** and **Delete**.
 
 **Sharing credentials.** Some transports have reusable credentials (for example the Telegram bot token or the ntfy server/access token). An admin can turn on **Share credentials with personal destinations** on one shared destination per transport. A person can then turn on **Use configured <transport>** on their own destination to borrow those credentials while keeping their own target fields (chat ID, topic, webhook address). Nothing is borrowed implicitly. Turning sharing off or deleting the sharing destination asks first when personal destinations still borrow it; those destinations show as not set up until they have their own credentials.
 
@@ -60,7 +60,7 @@ A planned start that's called off is always announced (see [Planned starts](prin
 
 ## Per person
 
-Everything under **Settings → Notifications** is personal: **My destinations** lists your browser push devices and personal destinations, and **Events** is the single list of what you want to hear about. These choices apply to all of your own destinations above; they only cover printers you may see.
+Everything under **Settings → Notifications** is personal: **My destinations** lists your browser push devices and personal destinations, and **Events** is the single list of what you want to hear about. These choices apply to all of your own destinations above; they only cover printers you may see. When login is off there is no signed-in user, so **Save** on **Settings → Notifications** updates the shared events.
 
 - **Browser push** goes only to that person's own devices, and only about printers they may see.
 - **Shared destinations** are set up by someone allowed to change settings and send the **Shared events** chosen on the Shared destinations page.

@@ -425,6 +425,159 @@ test('with login off, Save on Notifications updates the shared choices', async (
 	expect(myPosted).toBe(false);
 	expect((sharedSaved as { events: Record<string, { enabled: boolean }> }).events.finished).toHaveProperty('enabled');
 });
+
+test('a personal card keeps its own server and sends only edited fields', async ({ page }) => {
+	await signIn(page, 'boss');
+	const shared = await page.request.post('/api/destinations', {
+		data: {
+			transport: 'ntfy', name: 'Own server shared', share_credentials: true,
+			values: { url: 'https://shared.example', topic: 'shared-topic', token: 'tk_shared' }
+		}
+	});
+	expect(shared.ok()).toBeTruthy();
+	const sharedId = ((await shared.json()) as { destination: { id: string } }).destination.id;
+	const mine = await page.request.post('/api/my-destinations', {
+		data: {
+			transport: 'ntfy', name: 'Own server e2e',
+			values: { url: 'https://own.example', topic: 'own-topic', token: 'tk_own' }
+		}
+	});
+	expect(mine.ok()).toBeTruthy();
+	const personalId = ((await mine.json()) as { destination: { id: string } }).destination.id;
+	expect((await page.request.patch(`/api/my-destinations/${personalId}`, {
+		data: { use_shared_credentials: true }
+	})).ok()).toBeTruthy();
+	const bodies: Record<string, unknown>[] = [];
+	page.on('request', (req) => {
+		if (req.method() === 'PATCH' && req.url().includes('/api/my-destinations/')) bodies.push(req.postDataJSON());
+	});
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Own server e2e' }).first();
+		const useShared = card.getByRole('switch', { name: 'Use configured ntfy' });
+		await expect(useShared).toBeChecked();
+		await card.getByLabel('Your ntfy topic', { exact: true }).fill('edited-topic');
+		await useShared.click();
+		await expect(useShared).not.toBeChecked();
+		await expect(card.getByLabel('ntfy server (blank = ntfy.sh)', { exact: true })).toHaveValue('https://own.example');
+		await card.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(() => bodies.some((b) => (b.values as Record<string, unknown> | undefined)?.topic === 'edited-topic')).toBe(true);
+		await expect.poll(async () => {
+			const listing = await (await page.request.get('/api/my-destinations')).json() as {
+				destinations: { id: string; fields: { key: string; value: unknown; set: boolean }[] }[];
+			};
+			const dest = listing.destinations.find((d) => d.id === personalId);
+			return dest ? Object.fromEntries(dest.fields.map((f) => [f.key, f])) : null;
+		}).toMatchObject({
+			url: { value: 'https://own.example' },
+			topic: { value: 'edited-topic' },
+			token: { set: true }
+		});
+		const saveBody = bodies[bodies.length - 1];
+		expect(saveBody.values).toEqual({ topic: 'edited-topic' });
+	} finally {
+		await page.request.delete(`/api/my-destinations/${personalId}`);
+		await page.request.delete(`/api/destinations/${sharedId}`);
+	}
+});
+
+test('a typed token stays unsaved while borrowing until borrowing is off', async ({ page }) => {
+	await signIn(page, 'boss');
+	const shared = await page.request.post('/api/destinations', {
+		data: {
+			transport: 'ntfy', name: 'Token shared', share_credentials: true,
+			values: { url: 'https://shared.example', topic: 'shared-topic', token: 'tk_shared' }
+		}
+	});
+	expect(shared.ok()).toBeTruthy();
+	const sharedId = ((await shared.json()) as { destination: { id: string } }).destination.id;
+	const mine = await page.request.post('/api/my-destinations', {
+		data: { transport: 'ntfy', name: 'Token e2e', values: { url: 'https://own.example', topic: 'token-topic' } }
+	});
+	expect(mine.ok()).toBeTruthy();
+	const personalId = ((await mine.json()) as { destination: { id: string } }).destination.id;
+	const bodies: Record<string, unknown>[] = [];
+	page.on('request', (req) => {
+		if (req.method() === 'PATCH' && req.url().includes('/api/my-destinations/')) bodies.push(req.postDataJSON());
+	});
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Token e2e' }).first();
+		const token = card.getByLabel('Your ntfy access token (optional)', { exact: true });
+		await token.fill('tk_typed');
+		const useShared = card.getByRole('switch', { name: 'Use configured ntfy' });
+		await useShared.click();
+		await expect(useShared).toBeChecked();
+		await card.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(() => bodies.some((b) => Array.isArray(b.clear) && b.values && Object.keys(b.values as object).length === 0)).toBe(true);
+		expect(JSON.stringify(bodies)).not.toContain('tk_typed');
+		await useShared.click();
+		await expect(useShared).not.toBeChecked();
+		await expect(card.getByLabel('Your ntfy access token (optional)', { exact: true })).toHaveValue('tk_typed');
+		await card.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(() => bodies.some((b) => (b.values as Record<string, unknown> | undefined)?.token === 'tk_typed')).toBe(true);
+		await expect.poll(async () => {
+			const listing = await (await page.request.get('/api/my-destinations')).json() as {
+				destinations: { id: string; fields: { key: string; set: boolean }[] }[];
+			};
+			const dest = listing.destinations.find((d) => d.id === personalId);
+			return dest?.fields.find((f) => f.key === 'token')?.set;
+		}).toBe(true);
+	} finally {
+		await page.request.delete(`/api/my-destinations/${personalId}`);
+		await page.request.delete(`/api/destinations/${sharedId}`);
+	}
+});
+
+test('saving events keeps unsaved edits on a destination card', async ({ page }) => {
+	await signIn(page, 'boss');
+	const mine = await page.request.post('/api/my-destinations', {
+		data: { transport: 'ntfy', name: 'Events keep e2e', values: { url: 'https://ntfy.example', topic: 'original-topic' } }
+	});
+	expect(mine.ok()).toBeTruthy();
+	const personalId = ((await mine.json()) as { destination: { id: string } }).destination.id;
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Events keep e2e' }).first();
+		await card.getByLabel('Your ntfy topic', { exact: true }).fill('draft-topic');
+		await page.getByRole('switch', { name: 'Print complete', exact: true }).click();
+		await page.getByRole('button', { name: 'Save', exact: true }).last().click();
+		await expect(page.getByText('Notification settings saved', { exact: true })).toBeVisible();
+		await expect(page.getByText('Events keep e2e', { exact: true })).toBeVisible();
+		await expect(card.getByLabel('Your ntfy topic', { exact: true })).toHaveValue('draft-topic');
+	} finally {
+		await page.request.delete(`/api/my-destinations/${personalId}`);
+	}
+});
+
+test('adding a shared destination keeps unsaved edits on other cards', async ({ page }) => {
+	await signIn(page, 'boss');
+	const existing = await page.request.post('/api/destinations', {
+		data: { transport: 'ntfy', name: 'Shared keep e2e', values: { url: 'https://ntfy.example', topic: 'original-shared' } }
+	});
+	expect(existing.ok()).toBeTruthy();
+	try {
+		await page.goto('/settings/shared-destinations');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Shared keep e2e' }).first();
+		await card.getByLabel('ntfy topic', { exact: true }).fill('draft-shared');
+		await page.getByRole('button', { name: 'Add destination', exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByLabel('Transport').selectOption('ntfy');
+		await dialog.getByLabel('Name').fill('Added keep e2e');
+		await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+		await expect(page.getByText('Added keep e2e', { exact: true })).toBeVisible();
+		await expect(card.getByLabel('ntfy topic', { exact: true })).toHaveValue('draft-shared');
+	} finally {
+		const listing = await (await page.request.get('/api/destinations')).json() as { destinations: { id: string; name: string }[] };
+		for (const d of listing.destinations) {
+			if (d.name === 'Shared keep e2e' || d.name === 'Added keep e2e') await page.request.delete(`/api/destinations/${d.id}`);
+		}
+	}
+});
 });
 
 test('Notifications hides an empty Devices section', async ({ page, browser }) => {

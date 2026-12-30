@@ -27,10 +27,14 @@
 	let clears = $state<string[]>([]);
 	let busy = $state<string | null>(null);
 	let testResult = $state<{ ok: boolean; message: string } | null>(null);
-	let dirty = $state(false);
+	let edited = $state<Record<string, true>>({});
 	let renaming = $state(false);
 	let nameDraft = $state('');
 	let lastId = '';
+
+	function markEdited(key: string) {
+		edited = { ...edited, [key]: true };
+	}
 
 	$effect(() => {
 		const d = destination;
@@ -39,20 +43,18 @@
 			lastId = d.id;
 			form = initialDestinationForm(d.fields ?? []);
 			clears = [];
-			dirty = false;
+			edited = {};
 			testResult = null;
 			renaming = false;
 			nameDraft = d.name;
 			return;
 		}
 		if (!renaming) nameDraft = d.name;
-		if (!dirty) {
-			form = initialDestinationForm(d.fields ?? []);
-			clears = [];
-		} else {
-			// Keep the user's unsaved edits when the list reloads (another switch or a test).
-			const fresh = initialDestinationForm(d.fields ?? []);
-			for (const key of Object.keys(fresh)) if (!(key in form)) form[key] = fresh[key];
+		// Refresh fields the user has not edited (including hidden borrowed ones), while
+		// keeping their own drafts for edited or cleared fields across list reloads.
+		const fresh = initialDestinationForm(d.fields ?? []);
+		for (const key of Object.keys(fresh)) {
+			if (!edited[key] && !clears.includes(key)) form[key] = fresh[key];
 		}
 	});
 
@@ -109,11 +111,17 @@
 
 	async function save() {
 		const fields = destination.fields ?? [];
-		const ok = await patch({
-			values: serializeDestinationValues(fields, form, borrowing),
-			clear: destinationClearKeys(fields, clears, borrowing)
-		});
-		if (ok) dirty = false;
+		const values = serializeDestinationValues(fields, form, borrowing, edited);
+		const clearKeys = destinationClearKeys(fields, clears, borrowing);
+		const sent = new Set([...Object.keys(values), ...clearKeys]);
+		const ok = await patch({ values, clear: clearKeys });
+		if (ok) {
+			// Fields hidden while borrowing stay unsaved until borrowing is off again.
+			const next = { ...edited };
+			for (const key of sent) delete next[key];
+			edited = next;
+			clears = clears.filter((key) => !sent.has(key));
+		}
 	}
 
 	function startRename() {
@@ -259,7 +267,7 @@
 							<Label for="d-{destination.id}-{f.key}" class="font-normal">{f.label}</Label>
 							{#if f.help}<p class="text-muted-foreground text-xs">{f.help}</p>{/if}
 						</div>
-						<Switch id="d-{destination.id}-{f.key}" checked={!!form[f.key]} onCheckedChange={(v) => { form[f.key] = v; dirty = true; }} />
+						<Switch id="d-{destination.id}-{f.key}" checked={!!form[f.key]} onCheckedChange={(v) => { form[f.key] = v; markEdited(f.key); }} />
 					</div>
 				{:else}
 					<div class="space-y-1.5 {single ? 'sm:col-span-2' : ''}">
@@ -271,7 +279,7 @@
 						<div class="flex gap-2">
 							{#if f.type === 'choice'}
 								<select id="d-{destination.id}-{f.key}" class="border-input bg-background h-9 w-full min-w-0 rounded-md border px-2 text-sm"
-									value={String(form[f.key] ?? '')} onchange={(e) => { form[f.key] = e.currentTarget.value; dirty = true; }}>
+									value={String(form[f.key] ?? '')} onchange={(e) => { form[f.key] = e.currentTarget.value; markEdited(f.key); }}>
 									{#if !f.required}<option value="">—</option>{/if}
 									{#each f.choices ?? [] as c (c)}<option value={c}>{c}</option>{/each}
 								</select>
@@ -283,12 +291,12 @@
 									value={String(form[f.key] ?? '')}
 									oninput={(e) => {
 										form[f.key] = e.currentTarget.value;
-										dirty = true;
+										markEdited(f.key);
 										if (e.currentTarget.value) clears = clears.filter((k) => k !== f.key);
 									}} />
 							{/if}
 							{#if f.secret && f.set && !clears.includes(f.key)}
-								<Button size="sm" variant="secondary" onclick={() => { clears = [...clears, f.key]; form[f.key] = ''; dirty = true; }}>Remove</Button>
+								<Button size="sm" variant="secondary" onclick={() => { clears = [...clears, f.key]; form[f.key] = ''; markEdited(f.key); }}>Remove</Button>
 							{/if}
 						</div>
 						{#if f.secret && f.error}<p class="text-danger text-xs">{f.error}</p>{/if}

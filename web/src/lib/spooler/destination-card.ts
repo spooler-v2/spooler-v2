@@ -11,14 +11,16 @@ export function initialDestinationForm(
 	return out;
 }
 
-/** The PATCH values for a destination card; borrowed shareable fields are never sent. */
+/** The PATCH values for a destination card; borrowed shareable and untouched fields are never sent. */
 export function serializeDestinationValues(
 	fields: NotificationChannelField[],
 	form: Record<string, DestinationFormValue>,
-	borrowing: boolean
+	borrowing: boolean,
+	edited?: Record<string, true>
 ): Record<string, unknown> {
 	const values: Record<string, unknown> = {};
 	for (const f of fields) {
+		if (edited && !edited[f.key]) continue;
 		if (borrowing && f.shareable) continue;
 		const raw = form[f.key];
 		if (f.type === 'bool') {

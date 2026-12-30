@@ -62,8 +62,8 @@
 		if (r?.ok && d) destinations = d.destinations ?? [];
 	}
 
-	async function load() {
-		loading = true;
+	async function load(showLoading = true) {
+		if (showLoading) loading = true;
 		notificationsFailed = false;
 		const [nr, mr] = await Promise.all([
 			fetch('/api/my-notifications').catch(() => null),
@@ -197,7 +197,7 @@
 				if (!cr?.ok) return void toast.error(cd?.error || 'Could not save the plugin notification limit');
 			}
 			toast('Notification settings saved');
-			await load();
+			await load(false);
 		} finally {
 			saving = false;
 		}

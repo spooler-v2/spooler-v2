@@ -194,4 +194,4 @@
 	</div>
 {/if}
 
-<DestinationAddDialog bind:open={addOpen} {transports} admin oncreated={load} />
+<DestinationAddDialog bind:open={addOpen} {transports} admin oncreated={loadDestinations} />

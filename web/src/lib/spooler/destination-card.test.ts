@@ -29,6 +29,17 @@ describe('destination card form serialization', () => {
 		expect(serializeDestinationValues(fields, form, false).token).toBe('typed');
 	});
 
+	it('sends only fields the user edited', () => {
+		const form = { url: 'https://old.example', topic: 'new-topic', limit: '9', ratio: '0.5', token: '', enabled: true };
+		const values = serializeDestinationValues(fields, form, false, { topic: true, limit: true });
+		expect(values).toEqual({ topic: 'new-topic', limit: 9 });
+	});
+
+	it('keeps a typed shareable field out of the request while borrowing', () => {
+		const form = { url: 'https://ntfy.sh', topic: 'alerts', limit: '5', ratio: '0.5', token: 'typed-token', enabled: true };
+		expect(serializeDestinationValues(fields, form, true, { topic: true, token: true })).toEqual({ topic: 'alerts' });
+	});
+
 	it('only filters shareable clears while borrowing', () => {
 		expect(destinationClearKeys(fields, ['token'], false)).toEqual(['token']);
 		expect(destinationClearKeys(fields, ['token', 'url'], true)).toEqual(['url']);
