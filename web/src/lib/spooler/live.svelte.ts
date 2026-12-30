@@ -338,7 +338,11 @@ class Live {
 
 	async loadFeatures() {
 		const r = await fetch('/api/features').catch(() => null);
-		if (r?.ok) this.applyFeatures(await r.json());
+		if (r?.ok) return this.applyFeatures(await r.json());
+		// Much waits for the switches, so ask again until they are known. A refusal is final.
+		const known = Object.keys(this.features).length > 0;
+		if (known || (r && r.status < 500)) return;
+		setTimeout(() => this.loadFeatures().then(() => this.loadOptional()), 5000);
 	}
 
 	async loadPrinterTypes() {
