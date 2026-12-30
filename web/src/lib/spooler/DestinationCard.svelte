@@ -48,7 +48,8 @@
 			return c.in !== undefined ? c.in.includes(value) : value === c.equals;
 		});
 	}
-	const shown = $derived((destination.fields ?? []).filter(visible));
+	const shown = $derived((destination.fields ?? []).filter((f) =>
+		visible(f) && !(!admin && destination.use_shared_credentials && f.shareable)));
 
 	const stateLabel = $derived(
 		destination.state === 'on' ? 'On'
@@ -92,8 +93,12 @@
 	}
 
 	async function save() {
-		const values = Object.fromEntries((destination.fields ?? []).map((f) => [f.key, form[f.key]]));
-		await patch({ values, clear: clears });
+		// Borrowed shareable fields come from the shared destination, never from us.
+		const ownFields = (destination.fields ?? []).filter((f) =>
+			!(destination.use_shared_credentials && f.shareable));
+		const values = Object.fromEntries(ownFields.map((f) => [f.key, form[f.key]]));
+		const shareableKeys = new Set((destination.fields ?? []).filter((f) => f.shareable).map((f) => f.key));
+		await patch({ values, clear: clears.filter((k) => !shareableKeys.has(k)) });
 	}
 
 	async function toggleShare(next: boolean) {

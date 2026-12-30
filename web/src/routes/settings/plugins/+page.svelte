@@ -176,6 +176,7 @@
 								</select>
 								{#if !telegramDestinations.length}<a class="text-xs underline" href={resolve('/settings/shared-destinations')}>Add a shared Telegram destination</a>{/if}
 							</div>
+							{#if !t.commands_destination_id}<p class="text-warning text-xs">Choose a Telegram destination for commands.</p>{/if}
 						{/if}
 					</div>
 				{/each}
