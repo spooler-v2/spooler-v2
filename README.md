@@ -85,7 +85,7 @@ Open **`http://<server-ip>:8080`** in your browser. On first visit you will be p
 
 - **[Filament tracking](#filament-tracking)** – live grams per print, deducted from the right spool, also per Canvas slot. A printer that reports no extrusion (the CC1 on newer firmware) is booked with the slicer's estimate
 - **[Spoolman](#spoolman)** – the spool inventory, with low spool warnings and a retry queue when Spoolman can't be reached
-- **Filament catalogue import** – a brand's filament types (Elegoo and others) from SpoolmanDB
+- **Spoolman filament catalogue** – a brand's filament types (Elegoo and others) from SpoolmanDB
 
 ### Keeping track
 

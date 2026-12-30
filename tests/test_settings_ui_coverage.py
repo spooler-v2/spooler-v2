@@ -96,15 +96,15 @@ def test_the_guide_and_the_app_name_settings_pages_as_the_menu_does():
     assert "Buttons" in menu
     root = Path(__file__).parent.parent
     src = root / "web" / "src"
-    texts = [root / "README.md", *sorted((root / "guide/docs").glob("*.md")),
+    texts = [root / "README.md", *sorted((root / "guide/docs").glob("*.md")), *sorted((root / "docs").glob("*.md")),
              *sorted(src.rglob("*.svelte")), *sorted(src.rglob("*.ts")), *sorted(root.glob("*.py"))]
     # The printer's own screen has a Settings → Network, where the CC2 shows its password.
     known = menu | {"Network"}
     wrong = []
     for path in texts:
-        for number, line in enumerate(path.read_text().splitlines(), 1):
-            plain = line.replace("**", "").replace("*", "").replace("&amp;", "&")
-            for rest in re.findall(r"Settings → ([A-Z].*)", plain):
-                if not any(rest.startswith(name) for name in known):
-                    wrong.append(f"{path.relative_to(root)}:{number}: Settings → {rest[:30]}")
+        # One line, so a name that wraps is read whole.
+        plain = " ".join(path.read_text().replace("*", "").replace("&amp;", "&").split())
+        for rest in re.findall(r"Settings (?:→|->) (?=([A-Z].{0,40}))", plain):
+            if not any(rest.startswith(name) for name in known):
+                wrong.append(f"{path.relative_to(root)}: Settings → {rest}")
     assert wrong == []
