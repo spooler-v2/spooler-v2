@@ -13,7 +13,7 @@ Everything is under **Settings → Notifications**.
 Notifications go to named **destinations**. Each destination picks a transport and keeps its own configuration; the same transport can have several destinations.
 
 - **My destinations** (under **Settings → Notifications**) are yours: your browser push devices, plus personal destinations you add for enabled transports when you have the *Set up own notification channels* permission. They receive your own event choices.
-- **Shared destinations** (admin, under **Settings → Integrations → Shared destinations**) are named targets for group chats, integrations and system notifications, with their own **Shared events** section. They receive those shared event choices.
+- **Shared destinations** (admin, under **Settings → Shared destinations**) are named targets for group chats, integrations and system notifications, with their own **Shared events** section. They receive those shared event choices.
 - **Transports** are switched on/off under **Settings → Plugins**. Browser push is built in and personal-only (its destinations are the registered browser devices); MQTT is built in and shared-only, using the broker from [Settings → MQTT](integrations.md#mqtt-and-home-assistant). ntfy, Telegram, Discord, Mattermost, webhook and third-party transports are bundled/installed plugins that are **disabled until you enable them** under **Settings → Plugins**. An upgrade enables only the plugins that were already configured and in use.
 
 | Transport | How it is provided | What you need |
