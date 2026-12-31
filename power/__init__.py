@@ -141,6 +141,12 @@ def has_skip(printer_id: str, button_id: str) -> bool:
     return (printer_id, button_id) in _skips_loaded()
 
 
+def saved_skips() -> frozenset[tuple[str, str]]:
+    """Every (printer id, button id) whose auto-off is skipped. The first call after a
+    start reads the file, so the event loop asks for this in a thread."""
+    return frozenset(_skips_loaded())
+
+
 def _take_skips(printer_id: str) -> set[str]:
     """Consume and return the skipped button ids for one printer at print end."""
     skips = _skips_loaded()

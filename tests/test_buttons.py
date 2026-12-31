@@ -1077,6 +1077,22 @@ class TestWsPowerActions:
         assert await listed() is False
         assert sent[-1] == {"type": "button_state", "button_id": b["id"], "auto_off_skipped": False}
 
+    async def test_the_saved_skips_are_not_read_on_the_event_loop(self, ws_env, monkeypatch):
+        b = self._vendor()
+        power.skip_for_print("a", b["id"])
+        power.reset()                       # after a restart the first list reads the file
+        readers = []
+
+        class SkipsFile:
+            def read_text(self):
+                readers.append(threading.current_thread())
+                return json.dumps([{"printer_id": "a", "button_id": b["id"]}])
+        monkeypatch.setattr(power, "SKIPS_FILE", SkipsFile())
+        ws = await _do("boss", action="list_buttons")
+        listed = next(m for m in ws.sent if m.get("type") == "buttons")["buttons"]
+        assert next(x for x in listed if x["id"] == b["id"])["auto_off_skipped"] is True
+        assert readers and threading.current_thread() not in readers
+
     async def test_a_skip_that_is_not_true_or_false_is_refused(self, ws_env):
         b = self._vendor()
         ws_env._code = 2

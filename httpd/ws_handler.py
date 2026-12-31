@@ -279,6 +279,7 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
 
     if action == "list_buttons":
         full = _ws_has(ws, "settings.manage")
+        skips = await loop.run_in_executor(None, power.saved_skips)
         listing = []
         for b in buttons.list_buttons():
             placement = b.get("placement")
@@ -292,7 +293,7 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                 # see the button gets it, so all browsers show the same state.
                 entry = {**entry, "state": buttons.get_state(b["id"]),
                          "auto_off_state": power.state_for(b["id"]),
-                         "auto_off_skipped": power.has_skip(placement or "", b["id"]),
+                         "auto_off_skipped": (placement, b["id"]) in skips,
                          "auto_off_mode": b.get("auto_off_mode") or "always"}
             listing.append(entry)
         threshold = await loop.run_in_executor(None, power.threshold)
