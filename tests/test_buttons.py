@@ -2,10 +2,12 @@
 
 import json
 import threading
+import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+import backup
 import buttons
 import power
 import control
@@ -94,6 +96,21 @@ class TestFiring:
         assert "supersecret" not in json.dumps(res)
         entry = control.read_log()[0]
         assert "supersecret" not in json.dumps(entry)
+
+    @pytest.mark.parametrize("kind", ["webhook", "power"])
+    def test_a_button_restored_without_its_url_says_to_enter_it_again(self, kind, tmp_path):
+        placement = "p1" if kind == "power" else None
+        made = buttons.add_button("Fan", "http://192.0.2.5/on?token=x", kind=kind, placement=placement)
+        archive = tmp_path / "b.zip"
+        backup.create_backup_zip(archive, include_secrets=False)
+        with zipfile.ZipFile(archive) as zf:
+            restored = next(b for b in json.loads(zf.read("buttons.json")) if b["id"] == made["id"])
+
+        res = buttons.fire_button(restored, None)
+
+        assert res == {"ok": False, "error": "This button has no web address, for example after restoring "
+                                             "a backup without secrets. Enter it again under "
+                                             "Settings → Buttons."}
 
     def test_fire_dead_target_is_reported(self):
         b = buttons.add_button("X", "http://127.0.0.1:1/nope")
