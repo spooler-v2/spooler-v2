@@ -83,7 +83,8 @@ test('a session ended elsewhere sends any page to sign in with the reason', asyn
 		const r = await otherPage.request.post('/api/me/sign-out-others');
 		expect(r.ok()).toBeTruthy();
 		// The first page is still open; its next API call gets 401 and leaves the page.
-		await page.evaluate(() => fetch('/api/queue').catch(() => null));
+		// It may have left already, when its WebSocket closed; then there is nothing to call.
+		await page.evaluate(() => fetch('/api/queue').catch(() => null)).catch(() => null);
 		await expect(page).toHaveURL(/\/login\?next=(%2F|\/)&reason=signed_out_elsewhere/);
 		await expect(page.getByRole('status')).toContainText('You were signed out somewhere else. Sign in again to continue.');
 	} finally {
