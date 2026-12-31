@@ -592,17 +592,31 @@ async def test_event_storm_coalesces_into_leading_and_trailing_frames(broker, mo
     await asyncio.wait_for(_first_camera_frame(broker), 10.0)   # the announce frame
     await asyncio.sleep(0.5)                                    # its cooldown passes
 
-    for status in (26, 0, 26, 0):                               # idle↔preparing storm
+    async def _until(check):
+        async def _poll():
+            while not check():
+                await asyncio.sleep(0.01)
+        await asyncio.wait_for(_poll(), 10.0)
+
+    def _transition(status):
         pr.status["PrintInfo"]["Status"] = status
         state.publish("status_update", printer_id="p1", printer=pr.to_dict())
-    await asyncio.sleep(0.1)                                    # still inside the window
-    n = len(grabs)
-    assert n == 2, "announce + the storm's first transition; the rest coalesce"
 
-    await asyncio.sleep(0.7)                                    # cooldown + a tick
-    assert len(grabs) == n + 1, "one trailing frame for the settled state"
+    n = len(grabs)
+    _transition(26)                                             # idle↔preparing storm
+    await _until(lambda: len(grabs) == n + 1)                   # the first one frames at once
+    # The window is opened and closed by hand, so a slow machine can't run out of it.
+    monkeypatch.setattr(mb, "_EVENT_FRAME_COOLDOWN_S", 60.0)
+    for status in (0, 26, 0):
+        _transition(status)
+    await _until(lambda: "p1" in mb._event_frame_pending)
+    await asyncio.sleep(0.2)                                    # a few ticks inside the window
+    assert len(grabs) == n + 1, "the rest of the storm coalesces"
+
+    monkeypatch.setattr(mb, "_EVENT_FRAME_COOLDOWN_S", 0.0)     # the window is over
+    await _until(lambda: len(grabs) > n + 1)
     await asyncio.sleep(0.3)
-    assert len(grabs) == n + 1, "then silence — no per-event grabbing"
+    assert len(grabs) == n + 2, "one trailing frame for the settled state, then silence"
 
 
 # ── Canvas: canonical to_dict["canvas"] projected + discovered ──────────────

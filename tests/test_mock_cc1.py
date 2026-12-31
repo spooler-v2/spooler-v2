@@ -96,10 +96,14 @@ async def test_the_file_list_reaches_the_browsers(rig):
 
 
 async def test_a_started_print_runs_to_complete(rig):
-    mock, p, _ = rig
+    mock, p, sent = rig
     assert await p.start_print_file("bike-hook_x6.gcode") is True
-    await _until(lambda: p.to_dict()["state"] == "printing")
-    await _until(lambda: p.to_dict()["state"] == "complete")
+    # The print lasts 0.6 s, so it can be over before a look at the current state
+    # sees it. What the browsers were sent keeps every state it went through.
+    def states():
+        return [m["printer"]["state"] for m in sent if m.get("type") == "printer_update"]
+    await _until(lambda: "complete" in states())
+    assert "printing" in states()[:states().index("complete")]
     assert p.to_dict()["progress"] == 100
 
 
