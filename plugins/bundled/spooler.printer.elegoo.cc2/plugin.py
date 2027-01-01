@@ -1720,7 +1720,9 @@ class CC2Driver(PrinterDriver):
         """Ask the printer for the file details the live print estimate uses.
 
         One request per filename while a print runs; the guard is cleared when
-        the printer leaves printing/paused so a reprint asks again."""
+        the printer leaves printing/paused so a reprint asks again, and when
+        the request could not be sent: on a first connection the status comes
+        before the registration, and the next status then asks again."""
         if not filename or filename == self._meta_fetch_filename:
             return
         try:
@@ -1728,7 +1730,12 @@ class CC2Driver(PrinterDriver):
         except RuntimeError:
             return
         self._meta_fetch_filename = filename
-        loop.create_task(self._send(1046, {"storage_media": "local", "filename": filename}))
+
+        async def ask() -> None:
+            sent = await self._send(1046, {"storage_media": "local", "filename": filename})
+            if not sent and self._meta_fetch_filename == filename:
+                self._meta_fetch_filename = ""
+        loop.create_task(ask())
 
     def forget_stale_temperatures(self) -> None:
         """After a long outage, drop the raw readings inside the deep-merged
