@@ -378,8 +378,8 @@ async def _setup(request: Request) -> Response:
     username = raw_username.strip()
     if not username or not password:
         return _response_json({"error": "Username and password are required"}, 400)
-    if len(password) < 8:
-        return _response_json({"error": "Password must be at least 8 characters"}, 400)
+    if len(password) < users.MIN_PASSWORD_LENGTH:
+        return _response_json({"error": f"Password must be at least {users.MIN_PASSWORD_LENGTH} characters"}, 400)
     try:
         await asyncio.to_thread(users.create_first_admin, username, password)
     except users.AlreadyConfigured:
@@ -417,8 +417,8 @@ async def _change_password(request: Request) -> Response:
     password = _text_field(body, "password")
     if password is None:
         return _response_json({"error": "Bad request"}, 400)
-    if len(password) < 8:
-        return _response_json({"error": "Password must be at least 8 characters"}, 400)
+    if len(password) < users.MIN_PASSWORD_LENGTH:
+        return _response_json({"error": f"Password must be at least {users.MIN_PASSWORD_LENGTH} characters"}, 400)
     current = _text_field(body, "current_password")
     if not current:
         return _response_json({"error": "Current password is required"}, 400)

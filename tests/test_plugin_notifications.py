@@ -375,8 +375,8 @@ def test_hidden_printer_is_not_a_recipient(plugins_root, sent, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("kid", "secret1", "operator", printers=["p2"])
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("kid", "secret12", "operator", printers=["p2"])
+    users.create_user("boss", "secret12", "admin")
     from push_keys import PUSH_ENDPOINT, PUSH_KEYS
     push.add_subscription({"endpoint": PUSH_ENDPOINT + "kid", "keys": PUSH_KEYS},
                           owner="kid")
@@ -652,8 +652,8 @@ def login(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("kid", "secret1", "operator")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "operator")
     yield {"boss": auth._create_session("boss"), "kid": auth._create_session("kid")}
     auth._sessions.clear()
 

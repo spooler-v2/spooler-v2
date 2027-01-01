@@ -97,7 +97,7 @@ def _session(username):
 
 def _restricted_worker(printers=("p1",)):
     users.create_role("shopa", ["view", "apitokens.manage"], "Shop", printers=list(printers))
-    users.create_user("worker", "secret1", "shopa")
+    users.create_user("worker", "secret12", "shopa")
     return _session("worker")
 
 
@@ -206,7 +206,7 @@ def test_creating_a_key_freezes_the_creators_printers(two_printers):
 
 
 def test_an_admin_key_records_every_printer(two_printers):
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     boss = _session("boss")
 
     status, data = _call("POST", "/api/api-tokens", cookie=boss,

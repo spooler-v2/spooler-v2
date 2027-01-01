@@ -341,11 +341,11 @@ def test_storage_api_needs_login_maintenance_and_visible_printers(login_on, monk
     p1 = _FakePrinter("p1", "Visible")
     p2 = _FakePrinter("p2", "Hidden")
     monkeypatch.setattr(state, "printers", {"p1": p1, "p2": p2})
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("kid", "secret1", "operator")
-    users.create_user("gran", "secret1", "viewer")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "operator")
+    users.create_user("gran", "secret12", "viewer")
     users.create_role("tech", ["view", "maintenance"], printers=["p1"])
-    users.create_user("fixer", "secret1", "tech")
+    users.create_user("fixer", "secret12", "tech")
 
     status, data = _json_request("GET", "/api/storage")
     assert status == 401 and data.get("error") == "Unauthorized"
@@ -377,7 +377,7 @@ def test_storage_api_is_read_only_and_never_in_health(login_on, monkeypatch):
     _touch(persistence.DATA_DIR / "backups" / "b.zip", 34, 2_000)
     (persistence.DATA_DIR / "plugin-data" / "x").mkdir(parents=True)
     monkeypatch.setattr(dataset, "dataset_dir", lambda: None)
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     cookie = _session("boss")
     before = {
         p: (p.stat().st_size, p.stat().st_mtime_ns) for p in persistence.DATA_DIR.rglob("*") if p.is_file()
@@ -408,8 +408,8 @@ def test_diagnostics_report_includes_a_redacted_storage_section(login_on, monkey
     monkeypatch.setattr(dataset, "dataset_dir", lambda: None)
     monkeypatch.setattr(shutil, "disk_usage", lambda _path: SimpleNamespace(
         total=100 * 1024 ** 3, used=99 * 1024 ** 3, free=1024 ** 3))
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("gran", "secret1", "viewer")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("gran", "secret12", "viewer")
 
     status, body = _request("GET", "/api/diagnostics", _session("boss"))
     report = body.decode()

@@ -37,10 +37,10 @@ def told(monkeypatch):
 
 @pytest.fixture
 def people():
-    users.create_user("polly", "secret1", "admin")
-    users.create_user("kid", "secret1", "family")
-    users.create_user("cousin", "secret1", "family")
-    users.create_user("gran", "secret1", "viewer")
+    users.create_user("polly", "secret12", "admin")
+    users.create_user("kid", "secret12", "family")
+    users.create_user("cousin", "secret12", "family")
+    users.create_user("gran", "secret12", "viewer")
     return {u: auth._create_session(u) for u in ("polly", "kid", "cousin", "gran")}
 
 
@@ -80,7 +80,7 @@ def _job(tmp_path, name="box.gcode", quantity=1):
 # ── who may ask, who sees what ───────────────────────────────────────────────
 
 def test_family_role_exists_with_view_and_request():
-    users.create_user("kid", "secret1", "family")
+    users.create_user("kid", "secret12", "family")
     assert users.permissions_for("kid") == {"view", "print.request"}
 
 

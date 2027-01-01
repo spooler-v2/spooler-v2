@@ -92,13 +92,13 @@ def _cookie(username: str) -> str:
 
 
 def _admin(username: str = "boss") -> str:
-    users.create_user(username, "secret1", "admin")
+    users.create_user(username, "secret12", "admin")
     return _cookie(username)
 
 
 def _role_user(username: str, permissions: list[str], printers="*") -> str:
     users.create_role(f"role-{username}", permissions, printers=printers)
-    users.create_user(username, "secret1", f"role-{username}")
+    users.create_user(username, "secret12", f"role-{username}")
     return _cookie(username)
 
 
@@ -229,7 +229,7 @@ async def test_features_get_patch_native_permission_validation_and_model(client)
 
 async def test_onboarding_security_status_models_and_validation(client):
     admin = _admin()
-    users.create_user("other", "secret1", "viewer")
+    users.create_user("other", "secret12", "viewer")
     assert (await client.get("/api/onboarding")).status_code == 401
     r = await client.get("/api/onboarding", headers=_headers(admin))
     assert r.status_code == 200
@@ -452,13 +452,13 @@ async def test_users_and_roles_routes_native_models_and_errors(client):
     assert listing["current"] == "boss"
 
     r = await client.post("/api/users", headers=_headers(admin), json={
-        "username": "newkid", "password": "secret1", "role": "viewer",
+        "username": "newkid", "password": "secret12", "role": "viewer",
         "printers": ["p1"]})
     assert r.status_code == 200
     api_models.UserResponse.model_validate(r.json())
     assert r.json()["user"]["role"] == "viewer"
     r = await client.post("/api/users", headers=_headers(admin), json={
-        "username": "newkid", "password": "secret1", "role": "viewer"})
+        "username": "newkid", "password": "secret12", "role": "viewer"})
     assert r.status_code == 400 and "already exists" in r.json()["error"]
 
     r = await client.patch("/api/users/newkid", headers=_headers(admin),

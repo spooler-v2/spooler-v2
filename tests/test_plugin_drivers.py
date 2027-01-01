@@ -471,7 +471,7 @@ def test_printer_types_api_requires_the_view_permission(monkeypatch):
     auth._sessions.clear()
     users.ensure_initialised()
     users.create_role("blank", [])
-    users.create_user("empty", "secret1", "blank")
+    users.create_user("empty", "secret12", "blank")
     cookie = auth._create_session("empty")
     try:
         status, data = _http_call("GET", "/api/printer-types", cookie)

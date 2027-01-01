@@ -47,7 +47,7 @@ def login_on(monkeypatch):
 
 def test_a_key_can_be_made_for_one_printer(login_on, monkeypatch):
     monkeypatch.setattr(_FakePrinter, "to_dict", lambda self: {"id": self.id, "name": self.name, "printer_type": "cc2", "connected": True, "state": "idle", "capabilities": ["upload"]})
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
 
     status, data = _call("POST", "/api/api-tokens", cookie=_session("boss"),
                          body={"name": "Orca CC1 direct", "scope": "print.start", "printer": "p2"})
@@ -58,7 +58,7 @@ def test_a_key_can_be_made_for_one_printer(login_on, monkeypatch):
 
 def test_a_key_cannot_be_made_for_a_printer_its_creator_cannot_see(login_on):
     users.create_role("shop", ["view", "apitokens.manage", "print.queue"], "Shop", printers=["p1"])
-    users.create_user("worker", "secret1", "shop")
+    users.create_user("worker", "secret12", "shop")
     worker = _session("worker")
 
     status, data = _call("POST", "/api/api-tokens", cookie=worker,
@@ -78,7 +78,7 @@ def test_a_print_start_key_cannot_read_the_external_api(login_on, path):
 
 
 def test_a_direct_key_needs_a_printer(login_on):
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
 
     status, _ = _call("POST", "/api/api-tokens", cookie=_session("boss"),
                       body={"name": "Orca direct", "scope": "print.start"})
@@ -91,7 +91,7 @@ def test_a_direct_key_needs_a_printer_that_can_take_files(login_on, monkeypatch)
         def to_dict(self):
             return {**super().to_dict(), "capabilities": []}
     monkeypatch.setitem(state.printers, "p2", NoUpload("p2"))
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
 
     status, data = _call("POST", "/api/api-tokens", cookie=_session("boss"),
                          body={"name": "Orca direct", "scope": "print.start", "printer": "p2"})
@@ -105,7 +105,7 @@ def test_a_direct_key_needs_a_printer_that_can_take_files(login_on, monkeypatch)
 ])
 def test_a_key_cannot_do_more_than_its_creator(login_on, scope, permissions):
     users.create_role("keys", permissions, "Keys")
-    users.create_user("keeper", "secret1", "keys")
+    users.create_user("keeper", "secret12", "keys")
 
     status, _ = _call("POST", "/api/api-tokens", cookie=_session("keeper"),
                       body={"name": "Orca", "scope": scope, "printer": "p1"})

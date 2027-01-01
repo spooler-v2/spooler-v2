@@ -52,9 +52,9 @@ def _call(method, path, cookie=None, body=None):
 
 @pytest.fixture
 def people():
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("kid", "secret1", "operator")
-    users.create_user("gran", "secret1", "viewer")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "operator")
+    users.create_user("gran", "secret12", "viewer")
     return {"boss": _session("boss"), "kid": _session("kid"), "gran": _session("gran")}
 
 
@@ -97,7 +97,7 @@ def test_auth_status_reports_role_and_permissions(people):
 
 def test_admin_can_create_update_delete_user(people):
     status, data = _call("POST", "/api/users", people["boss"],
-                         {"username": "newkid", "password": "secret1", "role": "viewer"})
+                         {"username": "newkid", "password": "secret12", "role": "viewer"})
     assert status == 200 and data["user"]["role"] == "viewer"
 
     status, _ = _call("PATCH", "/api/users/newkid", people["boss"], {"role": "operator"})
@@ -109,7 +109,7 @@ def test_admin_can_create_update_delete_user(people):
 
 def test_non_admin_cannot_create_user(people):
     status, _ = _call("POST", "/api/users", people["kid"],
-                      {"username": "x", "password": "secret1", "role": "viewer"})
+                      {"username": "x", "password": "secret12", "role": "viewer"})
     assert status == 403
     assert users.get_user("x") is None
 
@@ -206,7 +206,7 @@ def test_a_role_given_queue_manage_can_move_jobs(people, monkeypatch):
     monkeypatch.setattr(job_queue, "get_job", lambda jid: _fake_job("kid"))
     monkeypatch.setattr(job_queue, "update_job", lambda jid, ch: _fake_job("kid"))
     users.create_role("lead", ["view", "queue.manage"], "Lead")
-    users.create_user("lead1", "secret1", "lead")
+    users.create_user("lead1", "secret12", "lead")
     status, _ = _call("PATCH", "/api/queue/job1", _session("lead1"), {"move": "down"})
     assert status == 200
 
@@ -549,7 +549,7 @@ def two_printers(monkeypatch):
 
 def _restricted_user():
     users.create_role("shopa", ["view", "print.start", "history.edit"], printers=["p1"])
-    users.create_user("worker", "secret1", "shopa")
+    users.create_user("worker", "secret12", "shopa")
     return _session("worker")
 
 
@@ -560,7 +560,7 @@ def test_printers_list_is_filtered_by_visibility(two_printers):
 
 
 def test_admin_sees_all_printers_over_http(two_printers):
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     status, data = _call("GET", "/api/printers", _session("boss"))
     assert status == 200 and {p["id"] for p in data} == {"p1", "p2"}
 
@@ -613,7 +613,7 @@ def test_admin_diagnostics_cover_all_printers(two_printers):
 
     records.reset()
     diagnostics.record("print", "started", "Hidden print", "p2")
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
 
     status, report = _diagnostics(_session("boss"))
 
@@ -630,7 +630,7 @@ def test_admin_diagnostics_include_the_plugin_status(two_printers, monkeypatch, 
     host = plugin_host.PluginHost(root, bundled_directory=root / "bundled")
     asyncio.run(host.load_all())
     monkeypatch.setattr(plugin_host, "host", host)
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
 
     status, report = _diagnostics(_session("boss"))
 
@@ -680,7 +680,7 @@ def test_diagnostics_log_tee_is_omitted_without_maintenance(two_printers):
 
 def test_admin_diagnostics_include_the_log_tee(two_printers):
     _seed_log_line()
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
 
     status, report = _diagnostics(_session("boss"))
 
@@ -690,7 +690,7 @@ def test_admin_diagnostics_include_the_log_tee(two_printers):
 def test_maintenance_permission_includes_the_log_tee_even_with_restricted_printers(two_printers):
     _seed_log_line()
     users.create_role("tech", ["view", "maintenance"], printers=["p1"])
-    users.create_user("fixer", "secret1", "tech")
+    users.create_user("fixer", "secret12", "tech")
 
     status, report = _diagnostics(_session("fixer"))
 
@@ -712,7 +712,7 @@ def test_history_lists_only_visible_printers(two_printers):
     worker = _restricted_user()
 
     status, data = _call("GET", "/api/history", worker)
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     admin_status, admin_data = _call("GET", "/api/history", _session("boss"))
 
     assert status == 200 and [e["filename"] for e in data] == ["mine.gcode"]
@@ -801,9 +801,9 @@ def test_the_thumbnail_of_a_hidden_printer_is_not_fetched(two_printers):
 
 
 def test_per_user_printer_override_in_api(two_printers):
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     boss = _session("boss")
-    users.create_user("worker", "secret1", "viewer")   # viewer role sees all by default
+    users.create_user("worker", "secret12", "viewer")   # viewer role sees all by default
     _call("PATCH", "/api/users/worker", boss, {"printers": ["p2"]})
     status, data = _call("GET", "/api/printers", _session("worker"))
     assert status == 200 and {p["id"] for p in data} == {"p2"}

@@ -143,11 +143,12 @@
 				<Card.Content>
 					<form class="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end" onsubmit={addUser}>
 						<div class="space-y-1.5"><Label for="nu-name">Username</Label><Input id="nu-name" autocomplete="off" bind:value={newName} /></div>
-						<div class="space-y-1.5"><Label for="nu-pass">Password</Label><Input id="nu-pass" type="password" autocomplete="new-password" bind:value={newPass} /></div>
+						<div class="space-y-1.5"><Label for="nu-pass">Password</Label><Input id="nu-pass" type="password" autocomplete="new-password" minlength={8} aria-describedby="nu-pass-help" bind:value={newPass} /></div>
 						<div class="space-y-1.5"><Label for="nu-role">Role</Label>
 							<select id="nu-role" bind:value={newRole} class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm">{#each roles as r (r.name)}<option value={r.name}>{r.label || r.name}</option>{/each}</select></div>
 						<Button type="submit"><UserPlus />Add</Button>
 					</form>
+					<p id="nu-pass-help" class="text-muted-foreground mt-2 text-xs">The password needs at least 8 characters.</p>
 				</Card.Content>
 			</Card.Root>
 
@@ -218,10 +219,10 @@
 
 <Dialog.Root open={!!resetFor} onOpenChange={(o) => !o && (resetFor = null)}>
 	<Dialog.Content class="sm:max-w-sm">
-		<Dialog.Header><Dialog.Title>Reset password for {resetFor}</Dialog.Title><Dialog.Description>At least 6 characters.</Dialog.Description></Dialog.Header>
+		<Dialog.Header><Dialog.Title>Reset password for {resetFor}</Dialog.Title><Dialog.Description>At least 8 characters.</Dialog.Description></Dialog.Header>
 		<form class="space-y-3" onsubmit={doReset}>
-			<Input type="password" autocomplete="new-password" minlength={6} bind:value={resetPw} aria-label="New password" />
-			<Dialog.Footer><Button type="submit" disabled={resetPw.length < 6}>Set password</Button></Dialog.Footer>
+			<Input type="password" autocomplete="new-password" minlength={8} bind:value={resetPw} aria-label="New password" />
+			<Dialog.Footer><Button type="submit" disabled={resetPw.length < 8}>Set password</Button></Dialog.Footer>
 		</form>
 	</Dialog.Content>
 </Dialog.Root>

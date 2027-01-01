@@ -198,7 +198,7 @@ def test_a_basic_key_reaches_nothing_but_the_camera(world, method, path):
 def test_a_browser_session_still_reads_the_camera(world):
     sid = auth._create_session("admin") if users.get_user("admin") else None
     if sid is None:
-        users.create_user("pat", "secret1", "admin")
+        users.create_user("pat", "secret12", "admin")
         sid = auth._create_session("pat")
     status, headers, _ = _call("GET", "/api/camera/p1", cookie=sid)
     assert status == 200 and "WWW-Authenticate" not in headers

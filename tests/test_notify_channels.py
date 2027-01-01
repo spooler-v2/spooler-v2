@@ -1338,8 +1338,8 @@ def login(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("kid", "secret1", "operator")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "operator")
     yield {"boss": auth._create_session("boss"), "kid": auth._create_session("kid")}
     auth._sessions.clear()
 
@@ -1506,7 +1506,7 @@ def test_my_channels_api_generic_fields_fallback_secrets_and_removal(
 def test_deleting_a_user_directly_clears_records_even_for_an_unknown_plugin(
         bundled_channel_host, login):
     channel_settings.update_my_channel("boss", "ntfy", True, {"topic": "mine"})
-    users.create_user("tempuser", "secret1", "viewer")
+    users.create_user("tempuser", "secret12", "viewer")
     # A record under a plugin id no longer in the catalog is cleaned too.
     extra = persistence.DATA_DIR / "plugin-data" / "org.example.removed" / "channels.json"
     extra.parent.mkdir(parents=True, exist_ok=True)

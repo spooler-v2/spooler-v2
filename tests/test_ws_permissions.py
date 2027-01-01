@@ -30,9 +30,9 @@ def setup(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     monkeypatch.setattr(ws_handler, "AUTH_ENABLED", True)
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("gran", "secret1", "viewer")
-    users.create_user("kid", "secret1", "operator")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("gran", "secret12", "viewer")
+    users.create_user("kid", "secret12", "operator")
     p = make_printer("cc1", "a", "10.0.0.1", "A")
     p.connected = True                  # no "offline" timer from _broadcast_state
     calls = []
@@ -134,7 +134,7 @@ async def test_unknown_actions_need_printer_control():
 
 async def test_printers_manage_is_separate_from_settings(setup):
     users.create_role("helper", ["view", "settings.manage"])
-    users.create_user("helper1", "secret1", "helper")
+    users.create_user("helper1", "secret12", "helper")
     assert (await _do("helper1", action="update_printer", name="X")).denied()
     users.update_role("helper", permissions=["view", "printers.manage"])
     assert not (await _do("helper1", action="update_printer", name="X")).denied()
@@ -183,9 +183,9 @@ async def test_initial_snapshot_and_tray_map_follow_view_and_visibility(setup, m
     monkeypatch.setattr(state, "printers", {"a": p, "b": pb})
     monkeypatch.setattr(state, "tray_map", {"a": {"0": 1}, "b": {"0": 2}})
     users.create_role("only-a", ["view"], printers=["a"])
-    users.create_user("onlya", "secret1", "only-a")
+    users.create_user("onlya", "secret12", "only-a")
     users.create_role("no-view", [], printers="*")
-    users.create_user("noview", "secret1", "no-view")
+    users.create_user("noview", "secret12", "no-view")
 
     class ConnectSocket:
         def __init__(self, user):

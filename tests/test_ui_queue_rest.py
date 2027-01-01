@@ -118,13 +118,13 @@ def _cookie(username: str) -> str:
 
 
 def _admin(username="boss") -> str:
-    users.create_user(username, "secret1", "admin")
+    users.create_user(username, "secret12", "admin")
     return _cookie(username)
 
 
 def _role_user(username: str, permissions: list[str], printers="*") -> str:
     users.create_role(f"role-{username}", permissions, printers=printers)
-    users.create_user(username, "secret1", f"role-{username}")
+    users.create_user(username, "secret12", f"role-{username}")
     return _cookie(username)
 
 
@@ -391,9 +391,9 @@ async def test_queue_update_permissions_and_delete_ownership(
         client, tmp_path, printers):
     admin = _admin()
     job = _job(tmp_path, name="update.gcode", owner="op")
-    users.create_user("op", "secret1", "operator")
+    users.create_user("op", "secret12", "operator")
     op = _cookie("op")
-    users.create_user("other", "secret1", "operator")
+    users.create_user("other", "secret12", "operator")
     other = _cookie("other")
     viewer = _role_user("viewer4", ["view"])
 
@@ -551,7 +551,7 @@ async def test_planned_starts_native_gates_model_and_cancel(client, printers):
 async def test_requests_board_native_auth_feature_and_models(client):
     assert (await client.get("/api/requests")).status_code == 401
     admin = _admin()
-    users.create_user("kid", "secret1", "family")
+    users.create_user("kid", "secret12", "family")
     kid = _cookie("kid")
     viewer = _role_user("viewer7", ["view"])
 
@@ -600,9 +600,9 @@ async def test_requests_board_native_auth_feature_and_models(client):
 
 async def test_requests_update_delete_and_permissions(client, tmp_path):
     admin = _admin()
-    users.create_user("kid", "secret1", "family")
+    users.create_user("kid", "secret12", "family")
     kid = _cookie("kid")
-    users.create_user("cousin", "secret1", "family")
+    users.create_user("cousin", "secret12", "family")
     cousin = _cookie("cousin")
 
     rid = (await client.post("/api/requests", headers={"Cookie": kid},
@@ -641,9 +641,9 @@ async def test_requests_update_delete_and_permissions(client, tmp_path):
 async def test_request_files_stream_upload_download_and_gates(
         client, tmp_path, monkeypatch):
     admin = _admin()
-    users.create_user("kid", "secret1", "family")
+    users.create_user("kid", "secret12", "family")
     kid = _cookie("kid")
-    users.create_user("cousin", "secret1", "family")
+    users.create_user("cousin", "secret12", "family")
     cousin = _cookie("cousin")
     rid = (await client.post("/api/requests", headers={"Cookie": kid},
                              json={"title": "Box"})).json()["request"]["id"]
@@ -721,7 +721,7 @@ async def test_request_files_stream_upload_download_and_gates(
 async def test_json_body_limit_returns_one_413(client, tmp_path, monkeypatch, printers):
     admin = _admin()
     job = _job(tmp_path, name="limit.gcode")
-    users.create_user("kid", "secret1", "family")
+    users.create_user("kid", "secret12", "family")
     kid = _cookie("kid")
     rid = (await client.post("/api/requests", headers={"Cookie": kid},
                              json={"title": "Big"})).json()["request"]["id"]

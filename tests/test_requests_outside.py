@@ -149,7 +149,7 @@ def test_the_request_page_is_served_without_login():
 
 
 def test_a_signed_in_requester_sees_their_own_token():
-    users.create_user("kid", "secret1", "family")
+    users.create_user("kid", "secret12", "family")
     req = print_requests.create("kid", {"title": "Dragon"})
     assert print_requests.list_requests("kid")[0]["token"] == req["token"]
     assert "token" not in print_requests.list_requests()[0]

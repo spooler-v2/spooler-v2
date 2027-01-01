@@ -253,7 +253,7 @@ def test_http_integrations_patch_can_swap_the_window(monkeypatch):
     config.set("quiet_hours.start", "22:00")
     config.set("quiet_hours.end", "07:00")
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     cookie = auth._create_session("boss")
 
     def _patch(values):

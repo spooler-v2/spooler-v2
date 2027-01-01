@@ -79,8 +79,8 @@ def login(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("kid", "secret1", "operator")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "operator")
     yield {"boss": auth._create_session("boss"), "kid": auth._create_session("kid")}
     auth._sessions.clear()
 
@@ -294,7 +294,7 @@ def test_ui_endpoint_needs_login_and_filters_by_user_and_printer(tmp_path, use_t
     state.printers["p1"] = FakePrinter("p1")
     state.printers["p2"] = FakePrinter("p2")
     h = use_temp_host(_make_ui_plugin(tmp_path))
-    users.create_user("viewer", "secret1", "viewer", printers=["p1"])
+    users.create_user("viewer", "secret12", "viewer", printers=["p1"])
     viewer = auth._create_session("viewer")
     monkeypatch.setattr(host_mod.prints, "get",
                         lambda print_id: {"id": "print-1", "printer_id": "p2"})
@@ -347,8 +347,8 @@ def test_card_ui_action_checks_item_permission_visibility_and_when(
     state.printers["p1"] = FakePrinter("p1", printer_state="idle")
     state.printers["p2"] = FakePrinter("p2")
     h = use_temp_host(_make_ui_plugin(tmp_path))
-    users.create_user("viewer", "secret1", "viewer", printers=["p1", "p2"])
-    users.create_user("worker", "secret1", "operator", printers=["p2"])
+    users.create_user("viewer", "secret12", "viewer", printers=["p1", "p2"])
+    users.create_user("worker", "secret12", "operator", printers=["p2"])
     viewer = auth._create_session("viewer")
     worker = auth._create_session("worker")
     seen = h.plugins["example"].module.seen
@@ -380,7 +380,7 @@ def test_live_button_actions_resolve_permission_and_context(tmp_path, use_temp_h
                                                             monkeypatch):
     state.printers["p1"] = FakePrinter("p1")
     h = use_temp_host(_make_ui_plugin(tmp_path))
-    users.create_user("viewer", "secret1", "viewer", printers=["p1"])
+    users.create_user("viewer", "secret12", "viewer", printers=["p1"])
     viewer = auth._create_session("viewer")
     seen = h.plugins["example"].module.seen
     monkeypatch.setattr(host_mod.prints, "get",
@@ -394,7 +394,7 @@ def test_live_button_actions_resolve_permission_and_context(tmp_path, use_temp_h
     assert status == 403 and data["need"] == "settings.manage"
 
     # A print on a printer this user cannot see is refused without running the action.
-    users.create_user("worker", "secret1", "operator", printers=["p2"])
+    users.create_user("worker", "secret12", "operator", printers=["p2"])
     worker = auth._create_session("worker")
     status, _ = _call("POST", "/api/plugins/example/actions/print_action", worker,
                       {"print_id": "print-1"})

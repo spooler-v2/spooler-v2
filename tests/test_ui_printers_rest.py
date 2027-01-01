@@ -121,13 +121,13 @@ def _cookie(token: str) -> str:
 
 
 def _admin(username="boss"):
-    users.create_user(username, "secret1", "admin")
+    users.create_user(username, "secret12", "admin")
     return _cookie(_session(username))
 
 
 def _role_user(username, permissions, printers="*"):
     users.create_role(f"role-{username}", permissions, printers=printers)
-    users.create_user(username, "secret1", f"role-{username}")
+    users.create_user(username, "secret12", f"role-{username}")
     return _cookie(_session(username))
 
 
@@ -696,7 +696,7 @@ async def test_changing_spoolman_needs_filament_manage(client, monkeypatch, pref
     monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui_sync", fake)
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     for role in ("family", "viewer", "operator"):
-        users.create_user(f"a-{role}", "secret1", role)
+        users.create_user(f"a-{role}", "secret12", role)
         r = await client.request(method, prefix + path, json={"remaining_weight": 1},
                                  headers={"Cookie": _cookie(_session(f"a-{role}"))})
         assert r.status_code == 403, role
