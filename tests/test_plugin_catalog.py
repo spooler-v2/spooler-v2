@@ -970,7 +970,7 @@ async def test_plugin_list_api_includes_disabled_catalog_metadata(
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     cookie = auth._create_session("boss")
     try:
         status, data = await _http_call("GET", "/api/plugins", cookie)
@@ -1087,8 +1087,8 @@ async def test_plugin_enable_disable_api_permissions_and_views(tmp_path, monkeyp
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("kid", "secret1", "operator")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "operator")
     boss = auth._create_session("boss")
     kid = auth._create_session("kid")
     try:
@@ -1167,7 +1167,7 @@ async def test_plugin_patch_refuses_in_use_and_required_cases(tmp_path, monkeypa
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     boss = auth._create_session("boss")
     try:
         status, view = await _http_call(
@@ -1214,7 +1214,7 @@ async def test_bundled_plugins_cannot_be_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     boss = auth._create_session("boss")
     try:
         for plugin_id in ("bundled", "bundled-driver"):

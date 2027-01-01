@@ -97,8 +97,8 @@ def people(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("kid", "secret1", "operator")
-    users.create_user("gran", "secret1", "viewer")
+    users.create_user("kid", "secret12", "operator")
+    users.create_user("gran", "secret12", "viewer")
     yield {"kid": auth._create_session("kid"), "gran": auth._create_session("gran")}
     auth._sessions.clear()
 

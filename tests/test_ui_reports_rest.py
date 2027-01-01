@@ -89,13 +89,13 @@ def _cookie(username: str) -> str:
 
 
 def _admin(username="boss") -> str:
-    users.create_user(username, "secret1", "admin")
+    users.create_user(username, "secret12", "admin")
     return _cookie(username)
 
 
 def _role_user(username: str, permissions: list[str], printers="*") -> str:
     users.create_role(f"role-{username}", permissions, printers=printers)
-    users.create_user(username, "secret1", f"role-{username}")
+    users.create_user(username, "secret12", f"role-{username}")
     return _cookie(username)
 
 

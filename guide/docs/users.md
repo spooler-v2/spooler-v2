@@ -8,7 +8,7 @@ Give each person their own login, decide what they may do and which printers the
 
 ## Users
 
-**Settings → Users and roles** is for users allowed to manage users. **Add user** asks for a username, a password and a role. You can also limit which printers the user sees. A user who can't see a printer can't print to it or control it either.
+**Settings → Users and roles** is for users allowed to manage users. **Add user** asks for a username, a password (at least 8 characters) and a role. You can also limit which printers the user sees. A user who can't see a printer can't print to it or control it either.
 
 Spooler holds up to 50 users. There is always at least one Admin.
 

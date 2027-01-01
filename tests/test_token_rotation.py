@@ -135,7 +135,7 @@ def test_an_expired_key_does_not_count_toward_the_key_limit():
 
 
 def test_an_expired_key_stops_working_on_the_external_api(login_on):
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     key, _ = api_tokens.create("old", "read")
 
     assert _call("GET", "/api/external/v1/printers", key)[0] == 200
@@ -212,9 +212,9 @@ def test_a_key_removed_while_rotating_returns_404(monkeypatch):
 
 
 def test_the_rotate_route_only_rotates_own_or_managed_keys(login_on):
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     users.create_role("viewer2", ["view"], "Viewer")
-    users.create_user("viewer", "secret1", "viewer2")
+    users.create_user("viewer", "secret12", "viewer2")
     key, rec = api_tokens.create("Home dashboard", "read")
 
     status, data = _call("POST", f"/api/api-tokens/{rec['id']}/rotate",
@@ -228,7 +228,7 @@ def test_a_restricted_manager_cannot_rotate_a_key_beyond_their_scope(login_on, m
     monkeypatch.setattr(state, "printers",
                         {"p1": _FakePrinter("p1"), "p2": _FakePrinter("p2")})
     users.create_role("keys", ["view", "apitokens.manage"], "Keys", printers=["p1"])
-    users.create_user("keeper", "secret1", "keys")
+    users.create_user("keeper", "secret12", "keys")
     worker = _session("keeper")
     wider = api_tokens.create("admin write", "write", printers=["p1"])[1]
     other_printer = api_tokens.create("admin p2", "read", printers=["p2"])[1]
@@ -248,7 +248,7 @@ def test_a_restricted_manager_cannot_rotate_a_key_beyond_their_scope(login_on, m
 def test_a_restricted_manager_can_rotate_their_own_key(login_on, monkeypatch):
     monkeypatch.setattr(state, "printers", {"p1": _FakePrinter("p1")})
     users.create_role("keys", ["view", "apitokens.manage"], "Keys", printers=["p1"])
-    users.create_user("keeper", "secret1", "keys")
+    users.create_user("keeper", "secret12", "keys")
     own = api_tokens.create("own", "read", printers=["p1"])[1]
 
     status, data = _call("POST", f"/api/api-tokens/{own['id']}/rotate",

@@ -100,9 +100,9 @@ def login(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
+    users.create_user("boss", "secret12", "admin")
     users.create_role("settings", ["view", "settings.manage"])
-    users.create_user("cfg", "secret1", "settings")
+    users.create_user("cfg", "secret12", "settings")
     yield {"boss": auth._create_session("boss"), "cfg": auth._create_session("cfg")}
     auth._sessions.clear()
 

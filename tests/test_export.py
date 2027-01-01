@@ -82,7 +82,7 @@ async def test_the_http_export_only_contains_visible_printers(monkeypatch):
     auth._sessions.clear()
     users.ensure_initialised()
     users.create_role("restricted", ["view"], printers=["p1"])
-    users.create_user("worker", "secret1", "restricted")
+    users.create_user("worker", "secret12", "restricted")
     cookie = f"{auth.SESSION_COOKIE}={auth._create_session('worker')}"
 
     async with httpx.AsyncClient(

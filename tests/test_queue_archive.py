@@ -61,7 +61,7 @@ def queue_on(monkeypatch):
 
 def _session(username, role):
     try:
-        users.create_user(username, "secret1", role)
+        users.create_user(username, "secret12", role)
     except ValueError:
         pass
     return auth._create_session(username)

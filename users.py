@@ -101,6 +101,7 @@ DEFAULT_ROLES: dict[str, dict] = {
 }
 
 MAX_USERS = 50
+MIN_PASSWORD_LENGTH = 8
 MAX_USERNAME_LEN = 40
 MAX_ROLE_LEN = 40
 
@@ -409,6 +410,13 @@ def _drop_orphaned_keys(username: str) -> None:
     revoke_for_owner(username)
 
 
+def _check_new_password(password: str) -> None:
+    """The one rule for a new password. Signing in does not use it, so an older,
+    shorter password keeps working until it is changed."""
+    if not password or len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+
+
 def create_first_admin(username: str, password: str) -> dict:
     """Create the first admin only if the user list is still empty, atomically.
 
@@ -416,8 +424,7 @@ def create_first_admin(username: str, password: str) -> dict:
     the same lock as the write prevents two concurrent setups (or a stalled
     request racing the owner) from creating a second admin."""
     username = _valid_username(username)
-    if not password or len(password) < 8:
-        raise ValueError("Password must be at least 8 characters.")
+    _check_new_password(password)
     with _lock:
         data = _load()
         if data["users"]:
@@ -434,8 +441,7 @@ def create_first_admin(username: str, password: str) -> dict:
 
 def create_user(username: str, password: str, role: str, printers=None) -> dict:
     username = _valid_username(username)
-    if not password or len(password) < 6:
-        raise ValueError("Password must be at least 6 characters.")
+    _check_new_password(password)
     with _lock:
         data = _load()
         if username in data["users"]:
@@ -467,8 +473,7 @@ def delete_user(username: str) -> None:
 
 
 def set_password(username: str, password: str) -> None:
-    if not password or len(password) < 6:
-        raise ValueError("Password must be at least 6 characters.")
+    _check_new_password(password)
     with _lock:
         data = _load()
         if username not in data["users"]:
@@ -496,8 +501,7 @@ def reset_admin_password(username: str, password: str) -> bool:
     with the same name is refused rather than silently promoted.
     """
     username = _valid_username(username)
-    if not password or len(password) < 8:
-        raise ValueError("Password must be at least 8 characters.")
+    _check_new_password(password)
     with _lock:
         ensure_initialised()
         data = _load_for_recovery()

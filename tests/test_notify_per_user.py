@@ -20,8 +20,8 @@ def setup(monkeypatch, bundled_channel_host):
     auth._sessions.clear()
     users.ensure_initialised()
     notify.reset_spam_guard()
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("kid", "secret1", "operator")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "operator")
     sent = []
     monkeypatch.setattr(push, "WEBPUSH_AVAILABLE", True)
     monkeypatch.setattr(push, "_vapid", "k")

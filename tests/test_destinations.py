@@ -50,8 +50,8 @@ def login(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("boss", "secret1", "admin")
-    users.create_user("kid", "secret1", "operator")
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "operator")
     users.update_role("operator", permissions=["view", "notify.channels"])
     yield {"boss": auth._create_session("boss"), "kid": auth._create_session("kid")}
     auth._sessions.clear()
@@ -649,7 +649,7 @@ def test_legacy_shims_do_not_force_borrowing_or_sharing_before_configured(
                       {"share_credentials": True})
     assert status == 200
     # A new destination created without its own token still uses the old fallback.
-    users.create_user("sam", "secret1", "operator")
+    users.create_user("sam", "secret12", "operator")
     sam = auth._create_session("sam")
     status, _ = _call("PATCH", "/api/my-channels", sam, {
         "channel": "telegram", "enabled": True, "values": {"chat_id": "43"}})

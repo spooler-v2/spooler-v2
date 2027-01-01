@@ -81,7 +81,7 @@ def _admin_cookie(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
-    users.create_user("polly", "secret1", "admin")
+    users.create_user("polly", "secret12", "admin")
     return auth._create_session("polly")
 
 
