@@ -160,6 +160,11 @@ async def on_status(payload: dict) -> None:
     printer_id = payload["printer_id"]
     printer = payload.get("printer") or {}
     run = _runs.get(printer_id)
+    if run is not None and printer.get("state") == "preparing" and not printer.get("time_elapsed"):
+        # A CC2 can show "printing" for a moment before it heats up and levels.
+        # While no print time has passed it is still getting ready; with print
+        # time it is heating up again after a pause.
+        run["printing_at"] = None
     if run is not None and run["printing_at"] is None:
         if printer.get("levelling"):
             run["seen"] = True

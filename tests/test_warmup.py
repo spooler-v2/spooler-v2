@@ -87,6 +87,42 @@ async def test_a_print_records_how_long_it_took_to_start_and_that_it_levelled(pr
 
 
 @pytest.mark.asyncio
+async def test_a_moment_of_printing_before_it_gets_ready_does_not_end_the_preparation(printer, clock):
+    # A CC2 print started on the touchscreen was seen as printing for a moment, and
+    # only then as heating and levelling: it was saved with 0 s and no levelling.
+    await _step(printer, 2, TotalExtrusion=0)
+    clock[0] += 2
+    await _step(printer, 15)                     # warming up
+    clock[0] += 200
+    await _step(printer, 20)                     # levelling
+    clock[0] += 150
+    await _step(printer, 2, TotalExtrusion=0)    # now it really prints
+    clock[0] += 600
+    await _step(printer, 2, TotalExtrusion=900, PrintTime=600)
+    await _step(printer, 9, TotalExtrusion=1000, PrintTime=600)
+
+    entry = persistence.load_history()[0]
+    assert entry["prep_s"] == 352
+    assert entry["levelled"] is True
+
+
+@pytest.mark.asyncio
+async def test_heating_up_again_in_the_middle_of_a_print_is_not_preparation(printer, clock):
+    await _step(printer, 15)
+    clock[0] += 95
+    await _step(printer, 2, TotalExtrusion=0)
+    clock[0] += 300
+    await _step(printer, 6, TotalExtrusion=500, PrintTime=300)     # paused
+    clock[0] += 900
+    await _step(printer, 15, TotalExtrusion=500, PrintTime=300)    # heating to carry on
+    clock[0] += 60
+    await _step(printer, 2, TotalExtrusion=500, PrintTime=300)
+    await _step(printer, 9, TotalExtrusion=1000, PrintTime=600)
+
+    assert persistence.load_history()[0]["prep_s"] == 95
+
+
+@pytest.mark.asyncio
 async def test_a_print_without_levelling_says_so(printer, clock):
     await _step(printer, 15)
     clock[0] += 95
