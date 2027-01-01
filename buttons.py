@@ -493,6 +493,12 @@ def fire_button(button: dict, printer, user: str = "") -> dict:
         # A built-in vendor owns the request shape; the adapter does the work.
         return done(_fire_vendor(button, printer))
 
+    if not button.get("url"):
+        # A backup made without secrets leaves the address out.
+        return done({"ok": False,
+                     "error": "This button has no web address, for example after restoring a "
+                              "backup without secrets. Enter it again under Settings → Buttons."})
+
     method = button.get("method", "POST")
     body = button.get("body")
     headers = {}
