@@ -2212,14 +2212,30 @@ class PrinterConnection:
         await self._complete_finished_write(pending)
         return True
 
+    def _ended_print(self, saved: PrintAccounting) -> dict:
+        """What the printer itself remembers of a print Spooler did not see end."""
+        try:
+            known = self.driver.ended_print(saved.filename, saved.started_at) if self.driver is not None else None
+            return dict(known) if known else {}
+        except Exception as e:      # a driver's mistake must not keep the print from being recorded
+            log.warning(f"[Printer {self.name}] Could not ask how the last print ended: {e!r}")
+            return {}
+
     async def _flush_orphaned_accounting(self, saved: PrintAccounting, end_state: str,
-                                         print_time: float = 0) -> None:
+                                         print_time: float = 0, ended: dict | None = None) -> None:
         """Spooler was down when a print ended. Write the history entry it never
         got (from what was saved, marked as last-seen) and deduct what it used.
 
         `end_state` is what the printer shows now for that print ("complete",
         "error" or "cancelled"); `print_time` is only passed when the printer
-        still reports that print's own figure."""
+        still reports that print's own figure. `ended` is what the printer itself
+        remembers of it (the driver's ended_print), and wins over both."""
+        ended = ended or {}
+        end_state = ended.get("end_state") or end_state
+        print_time = ended.get("print_time_s") or print_time
+        whole_mm = ended.get("filament_mm")
+        if whole_mm:
+            saved.observe(whole_mm, estimated=True)
         final_labels = await asyncio.to_thread(begin_finish_from_store, saved)
         try:
             per = saved.finish()
@@ -2232,7 +2248,9 @@ class PrinterConnection:
             fetched = await self._resolve_print_densities(saved, per, info)
             used, deductions = await self._deductions(
                 saved, per, density,
-                note="The print ended while Spooler was not running; this is the amount seen before it stopped.",
+                note=("The print finished while Spooler was not running; this is the amount its file uses."
+                      if whole_mm else
+                      "The print ended while Spooler was not running; this is the amount seen before it stopped."),
                 info=info)
             entry: dict | None = None
             if saved.filename or filament_mm > 0:
@@ -2240,8 +2258,8 @@ class PrinterConnection:
                 reason = self.state_reason
                 # The printer's own duration plus the saved start is the closest we
                 # get to when it ended; without it, the moment Spooler noticed.
-                ended_at = (saved.started_at + print_time
-                            if saved.started_at and print_time > 0 else time.time())
+                ended_at = ended.get("ended_at") or (
+                    saved.started_at + print_time if saved.started_at and print_time > 0 else time.time())
                 entry = {
                     "id":           saved.print_id,
                     "timestamp":    time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(ended_at)),
@@ -2299,7 +2317,8 @@ class PrinterConnection:
                     service.add_print_time(self.id, print_time)
                     self._announce_service_due()
             await asyncio.to_thread(clear_active, self.id, saved.print_id)
-            log.info(f"[Printer {self.name}] A print ended while Spooler was stopped; recorded its last known filament use")
+            log.info(f"[Printer {self.name}] A print ended while Spooler was stopped; recorded "
+                     f"{'what its file uses' if whole_mm else 'its last known filament use'}")
         finally:
             await asyncio.to_thread(state.clear_print_finishing, saved.print_id)
 
@@ -3002,10 +3021,15 @@ class PrinterConnection:
                     saved.observe(total_mm, estimated=True)
                 else:
                     saved.observe(total_mm)
-            end_state = self._end_state_for(cur_print_state)
+            ended = self._ended_print(saved)
+            # An error the printer shows now says more than its own history does.
+            if ended and cur_print_state == "error":
+                ended["end_state"] = "error"
+                ended.pop("filament_mm", None)
+            end_state = ended.get("end_state") or self._end_state_for(cur_print_state)
             saved_time: float = print_time if filename == saved.filename else 0.0
-            await self._flush_orphaned_accounting(saved, end_state, saved_time)
-            await self._queue_print_ended(cur_print_state, saved)
+            await self._flush_orphaned_accounting(saved, end_state, saved_time, ended)
+            await self._queue_print_ended(end_state, saved)
             asyncio.create_task(self._auto_light(False))      # light-off is machine sequencing (end choreography), not a channel call
         elif first_status and now_active and self._pending_job_id is None and self._pending_owner is None:
             # First thing seen after (re)start is a print in progress: carry on
@@ -3021,8 +3045,9 @@ class PrinterConnection:
                 if saved is not None:
                     # The saved print is a different one: it ended while Spooler was stopped.
                     # Its end was not observed (a new print is already running), so it is
-                    # recorded as cancelled — the bucket history uses for "did not complete".
-                    await self._flush_orphaned_accounting(saved, "cancelled")
+                    # recorded as cancelled — the bucket history uses for "did not complete" —
+                    # unless the printer remembers how it went.
+                    await self._flush_orphaned_accounting(saved, "cancelled", ended=self._ended_print(saved))
                 self._acct = PrintAccounting(current_spool=self._tray_spool(), filename=filename,
                                              started_at=None)
                 self._print_start_time = None

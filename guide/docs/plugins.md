@@ -219,7 +219,11 @@ The factory receives one config dict (`id`, `name`, `ip`, `mainboard_id`,
   accounting or drops stale readings. A driver whose protocol uses Canvas
   slot maps overrides `accepted_slot_map()` to return the `[{"t", "canvas_id",
   "tray_id"}]` mapping its last accepted start actually sent (or `None`); the
-  core keeps it with the running print and shows it on the card.
+  core keeps it with the running print and shows it on the card. A driver whose
+  printer remembers its own prints can override `ended_print(filename,
+  started_at)` to say how a print ended while Spooler was not running:
+  `{"end_state": "complete"}` (or `"cancelled"`, `"error"`), with `ended_at`,
+  `print_time_s` and `filament_mm` when known, or `None`.
 - Optional network discovery: a factory with `discovery = true` declares
   `@classmethod async def discover(cls, known_ips)` and returns a list of
   `{"ip": "...", "name": "...", "id": "..."}` devices (`name` and `id` are

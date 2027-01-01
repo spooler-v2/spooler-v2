@@ -424,12 +424,13 @@ class Store(ledger_store.LedgerOps):
             return row is not None
 
     def backfill_ids(self) -> int:
-        """Give an id to any row that predates them. The import already does this for
+        """Give an id to any finished print that predates them. The import already does this for
         history.json, so this only catches a hand-edited store; it is a no-op."""
         changed = 0
         self.open()
         with self.connection() as conn:
-            for seq, data in conn.execute("SELECT seq, data FROM prints").fetchall():
+            for seq, data in conn.execute(
+                    "SELECT seq, data FROM prints WHERE state != 'running'").fetchall():
                 entry = json.loads(data)
                 if entry.get("id"):
                     continue

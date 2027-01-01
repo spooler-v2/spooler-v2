@@ -430,6 +430,11 @@ UNANSWERED_LIMIT = 6
 # CC2 pushes status about once a second and answers a 1002 every 5 s.
 POLL_INTERVAL_S = 5
 FILE_LIST_PAGE = {"storage_media": "local", "offset": 0, "limit": 50}   # newest first
+HISTORY_WAIT_S = 2 * POLL_INTERVAL_S   # how long the first idle status waits for the printer's print history
+HISTORY_MATCH_S = 120              # a print in that history started within this of ours
+# task_status in the printer's print history (1036), checked against 30 prints
+# Spooler had also followed on a real CC2 (02.02.00.03, community build).
+_TASK_END_STATE = {1: "complete", 2: "cancelled"}
 FILE_CHECK_S = 30                  # between two looks for new files (#379)
 FILE_LIST_TIMEOUT_S = 10           # an answer to a file list request is given up on
 STATUS_SILENCE_S = 15
@@ -525,6 +530,11 @@ class CC2Driver(PrinterDriver):
         self._last_active_filament_mm = 0.0 # snapshot for cancelled prints
         self._meta_fetch_filename    = ""   # avoid duplicate 1046 fetches
         self._print_status_seen      = False # full print_status seen since connect (initial frame gate)
+        # The printer's own print history, asked for once: it says how a print
+        # ended that Spooler did not see end.
+        self._history: list[dict] | None = None
+        self._history_wait_until: float | None = None  # the first idle status waits until then
+        self._history_details: dict = {}    # file details (1046) of its newest print
         # Reading a file back (#156): the printer is busy while it sends one,
         # so a start waits for a read in progress; a failed read waits too.
         self._read_lock = asyncio.Lock()
@@ -622,16 +632,79 @@ class CC2Driver(PrinterDriver):
         # while registration is refused, and swallowing that push would make the
         # print look cancelled once the printer is seen idle. Notification checks
         # drop pre-outage hot flags while an outage is long enough instead.
-        if self._print_status_seen:
+        if self._print_status_seen and not self._waiting_for_history():
             await self.host.update(self.translate_status())
         else:
             self.host.update_metadata(attrs=dict(self.attrs), camera_url=self.camera_url,
                                       camera_connected=self.camera_connected)
             await self.host.update(self.translate_status(), check_transition=False)
 
+    def _waiting_for_history(self) -> bool:
+        """Right after Spooler starts an idle printer can't say how the last print
+        ended; its print history can, so that is waited for, but not for long."""
+        if self._history_wait_until is None:
+            return False
+        if (self._cc2_state.get("print_status", {}).get("state") in ("printing", "paused")
+                or time.monotonic() >= self._history_wait_until):
+            self._history_wait_until = None
+            return False
+        return True
+
+    async def _history_ready(self) -> None:
+        if self._history_wait_until is not None:
+            self._history_wait_until = None
+            if self._print_status_seen:
+                await self._publish()
+
+    def _newest_task(self) -> dict | None:
+        return max(self._history or [], key=lambda t: t["begin_time"], default=None)
+
+    async def _note_history(self, raw) -> None:
+        """The printer's print history (1036) arrived."""
+        self._history = [t for t in (raw if isinstance(raw, list) else [])
+                         if isinstance(t, dict) and isinstance(t.get("task_name"), str)
+                         and _num(t.get("begin_time")) is not None and _num(t.get("end_time")) is not None]
+        newest = self._newest_task()
+        if (self._history_wait_until is not None and newest is not None
+                and _TASK_END_STATE.get(newest.get("task_status")) == "complete"
+                and await self._send(1046, {"storage_media": "local", "filename": newest["task_name"]})):
+            return      # what the whole file uses comes next
+        await self._history_ready()
+
+    def ended_print(self, filename: str, started_at: float | None) -> dict | None:
+        if not self._history or not started_at:
+            return None
+        task = min((t for t in self._history if t["task_name"] == filename),
+                   key=lambda t: abs(t["begin_time"] - started_at), default=None)
+        if task is None or abs(task["begin_time"] - started_at) > HISTORY_MATCH_S:
+            return None
+        end_state = _TASK_END_STATE.get(task.get("task_status"))
+        if end_state is None:
+            return None
+        ended = {"end_state": end_state, "ended_at": task["end_time"]}
+        if task is not self._newest_task():
+            return ended
+        # An idle printer keeps the last print's own duration until something new comes.
+        duration = _num(self._cc2_state.get("print_status", {}).get("print_duration")) or 0
+        if 0 < duration <= task["end_time"] - task["begin_time"]:
+            ended["print_time_s"] = duration
+        details = self._history_details
+        grams = _num(details.get("total_filament_used"))
+        # With several colours nobody knows which spool fed the part Spooler missed.
+        if (end_state == "complete" and details.get("filename") == filename and grams
+                and len(details.get("color_map") or []) <= 1):
+            ended["filament_mm"] = self._grams_to_mm(grams, filename)
+        return ended
+
+    def _grams_to_mm(self, grams: float, filename: str) -> float:
+        return grams * 10.0 / (math.pi * 0.0875 ** 2 * self.host.estimate_density(filename))
+
     async def connect(self, host=None) -> None:
         if host is not None:
             self.host = host
+        if self._history is None and not self._print_status_seen:
+            # The printer sends its status to everyone, also before we are registered.
+            self._history_wait_until = time.monotonic() + HISTORY_WAIT_S
         self._print_status_seen = False
         if not AIOMQTT_AVAILABLE:
             log.warning(f"[Printer {self.name}] aiomqtt not installed — CC2 unavailable")
@@ -823,6 +896,11 @@ class CC2Driver(PrinterDriver):
                     self.host.connected()
                     log.info(f"[Printer {self.name}] CC2 registered OK — ready")
                     await self.host.broadcast()
+                    if self._history is None:
+                        # Before the status: how did a print end that Spooler missed?
+                        if self._history_wait_until is not None:      # not given up yet: now it can answer
+                            self._history_wait_until = time.monotonic() + HISTORY_WAIT_S
+                        await self._send(1036)
                     await self._send(1001)  # device attributes (model/firmware/sn)
                     await self._send(1002)  # full state
                     await self._send(1003)  # machine_status
@@ -897,6 +975,10 @@ class CC2Driver(PrinterDriver):
                     await self._publish()
                 return
 
+            if _method == 1036:
+                await self._note_history(inner.get("history_task_list") if isinstance(inner, dict) else None)
+                return
+
             # Delete-file answer (method 1047): the printer says no with a non-zero code when it
             # does not accept the request, and the file then simply stays in the list. Say so.
             if _method == 1047 and isinstance(inner, dict):
@@ -920,6 +1002,11 @@ class CC2Driver(PrinterDriver):
             # print: another file's details can arrive while a print runs.
             if _method == 1046 and isinstance(inner, dict):
                 filename = inner.get("filename")
+                newest = self._newest_task()
+                if (self._history_wait_until is not None and newest is not None
+                        and filename in (None, newest["task_name"])):      # None: the file is gone
+                    self._history_details = inner
+                    await self._history_ready()
                 if (self._pending_meta_fut and not self._pending_meta_fut.done()
                         and isinstance(filename, str)
                         and filename == self._pending_meta_filename):
@@ -1950,8 +2037,7 @@ class CC2Driver(PrinterDriver):
         # CC2 MQTT never sends filament_used or reliable gcode_move.extruder.
         # Use time-progress × expected grams (from method 1046) instead.
         if self._expected_filament_g > 0:
-            density = self.host.estimate_density(self._current_filename)
-            expected_mm = self._expected_filament_g * 10.0 / (math.pi * 0.0875 ** 2 * density)
+            expected_mm = self._grams_to_mm(self._expected_filament_g, self._current_filename)
             just_finished = state_str in ("complete", "standby") and self._prev_state_str in ("printing", "paused")
             if state_str == "printing" and (print_duration + remaining_num) > 0:
                 # The share of time drops when the printer raises its time-left
