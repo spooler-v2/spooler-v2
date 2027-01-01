@@ -1271,6 +1271,28 @@ test.describe('at 360 px no control is cut off', () => {
 
 	test.use({ viewport: { width: 360, height: 800 } });
 
+	test('going back with Shift+Tab, the focused control is not under the header', async ({ page }) => {
+		await signIn(page, 'boss');
+		for (const path of ['/settings/plugins', '/settings/notifications']) {
+			await page.goto(path);
+			await page.waitForLoadState('networkidle');
+			await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+			const under: string[] = [];
+			for (let i = 0; i < 40; i++) {
+				await page.keyboard.press('Shift+Tab');
+				const name = await page.evaluate(() => {
+					const el = document.activeElement;
+					const header = document.querySelector('.sticky.top-0.z-30');
+					if (!header || !el?.closest('main')) return '';
+					const box = el.getBoundingClientRect();
+					return box.height > 1 && box.top < header.getBoundingClientRect().bottom ? (el.getAttribute('aria-label') ?? el.textContent ?? el.tagName).trim() : '';
+				});
+				if (name) under.push(name);
+			}
+			expect(under, path).toEqual([]);
+		}
+	});
+
 	test('on Users and roles', async ({ page }) => {
 		await signIn(page, 'boss');
 		await page.goto('/settings/users');
