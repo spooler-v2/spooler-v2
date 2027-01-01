@@ -945,6 +945,32 @@ def _meta_frame(printer, state, duration=0, remaining=0, filename="a.gcode"):
 
 
 @pytest.mark.asyncio
+async def test_file_details_are_asked_for_again_when_the_printer_was_not_registered_yet(printer):
+    """After an update from 2.x the serial is not cached: the printer's status
+    arrives before the registration is answered, and a request then is dropped."""
+    sent = []
+
+    class Client:
+        async def publish(self, topic, payload):
+            sent.append(json.loads(payload)["method"])
+    d = printer.driver
+    d._mqtt_client, d._mqtt_registered = Client(), False
+
+    _meta_frame(printer, "printing", 600, 400)
+    await asyncio.sleep(0.01)
+    assert sent == []
+
+    d._mqtt_registered = True
+    _meta_frame(printer, "printing", 601, 399)
+    await asyncio.sleep(0.01)
+    assert sent == [1046]
+
+    _meta_frame(printer, "printing", 602, 398)
+    await asyncio.sleep(0.01)
+    assert sent == [1046], "once is enough when it was sent"
+
+
+@pytest.mark.asyncio
 async def test_reprinting_the_same_file_requests_and_uses_its_metadata_again(printer, monkeypatch):
     import asyncio
     sent = []
