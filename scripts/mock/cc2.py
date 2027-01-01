@@ -8,7 +8,7 @@ field names follow the bundled CC2 driver plugin
 a new one, so should this.
 
 Answered: attributes (1001), full state (1002), machine status (1003), camera
-URL (1042, none), files (1044), thumbnail (1045), file details (1046), delete
+URL (1042, none), its own print history (1036), files (1044), thumbnail (1045), file details (1046), delete
 (1047), start (1020), pause (1021), stop (1022), resume (1023), home (1026),
 move (1027), temperatures (1028), light (1029), fans (1030), speed (1031),
 levelling (1032), Canvas (2005) and extruder filament (1056). A started print
@@ -22,6 +22,7 @@ import asyncio
 import base64
 import json
 import struct
+import time
 import zlib
 
 from scripts.mock.cc1 import DEFAULT_TRAYS, MockFile, MockTray
@@ -55,6 +56,8 @@ class MockCC2:
         self.broker = Broker(password=access_code, on_publish=self._on_publish)
         self.clients: set[str] = set()       # registered client ids
         self._job: asyncio.Task | None = None
+        self.history: list[dict] = []        # the printer's own, oldest first
+        self._began = 0
         self._run_flag = asyncio.Event()
         self._pushing: asyncio.Task | None = None
         self.state: dict = {
@@ -133,6 +136,8 @@ class MockCC2:
             offset, limit = params.get("offset", 0), params.get("limit", 50)
             return {"file_list": [self._file_entry(f) for f in newest_first[offset:offset + limit]],
                     "offset": offset, "total": len(self.files), "error_code": 0}
+        if method == 1036:
+            return {"history_task_list": self.history[-50:], "total": len(self.history), "error_code": 0}
         if method in (1045, 1046):
             f = self._file(params.get("filename") or params.get("file_name"))
             if f is None:
@@ -204,6 +209,7 @@ class MockCC2:
 
     async def _run(self, f: MockFile) -> None:
         ms, ps = self.state["machine_status"], self.state["print_status"]
+        self._began = int(time.time())
         ms.update(status=2, sub_status=HEATING_SUB, progress=0)
         ps.update(state=PRINTING, filename=f.name, print_duration=0, remaining_time_sec=f.seconds,
                   current_layer=0, total_layer=f.layers, uuid=f"mock-{id(f):x}")
@@ -238,6 +244,9 @@ class MockCC2:
     def _end(self, final: str) -> None:
         ms, ps = self.state["machine_status"], self.state["print_status"]
         ps["state"] = final
+        self.history.append({"task_name": ps["filename"], "task_id": ps.get("uuid", ""),
+                             "task_status": 1 if final == COMPLETE else 2,
+                             "begin_time": self._began, "end_time": int(time.time())})
         if final == COMPLETE:
             ps.update(remaining_time_sec=0, current_layer=ps["total_layer"])
         ms.update(status=1, sub_status=0)

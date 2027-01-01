@@ -182,6 +182,28 @@ async def test_a_started_print_heats_prints_and_completes(rig):
     assert {"preparing", "printing", "complete"} <= seen
 
 
+async def test_a_print_that_ended_while_spooler_was_away_is_told_by_the_printers_history(cc2_plugin, monkeypatch):
+    import persistence
+    import printaccount
+    from printaccount import PrintAccounting
+    mock, server, p, _ = await _rig(monkeypatch, cc2_plugin)
+    mock.trays = mock.trays[:1]              # a print in one colour
+    began = 1_798_815_504
+    mock.history = [{"task_name": FILES[1].name, "task_status": 1, "begin_time": began, "end_time": began + 900}]
+    saved = PrintAccounting(current_spool=4, filename=FILES[1].name, started_at=float(began))
+    saved.observe(500.0, estimated=True)
+    printaccount.save_active("mock-cc2", saved)
+    task = asyncio.create_task(p.connect())
+    try:
+        await _until(persistence.load_history)
+        [entry] = persistence.load_history()
+        assert entry["end_state"] == "complete"
+        assert entry["filament_mm"] > 8_000
+    finally:
+        task.cancel()
+        await _teardown(mock, server)
+
+
 async def test_pause_resume_and_stop(rig, cc2_plugin):
     mock, p, _ = rig
     cc2_mod = cc2_plugin.plugins[CC2_PLUGIN_ID].module

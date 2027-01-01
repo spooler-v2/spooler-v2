@@ -124,3 +124,16 @@ def test_migrate_history_ids_does_not_deadlock_with_append_history():
     persistence.append_history({"filename": "a.gcode"})
     persistence.migrate_history_ids()
     assert len(persistence.load_history()) == 1
+
+
+def test_starting_up_keeps_the_running_prints_id():
+    # Its row holds the accounting, whose id is called print_id. With a new row id
+    # the print was never cleared once it had ended, and was handled again at
+    # every start.
+    import printaccount
+    from printaccount import PrintAccounting
+    saved = PrintAccounting(filename="a.gcode", started_at=100.0)
+    printaccount.save_active("p1", saved)
+    persistence.migrate_history_ids()
+    printaccount.clear_active("p1", saved.print_id)
+    assert printaccount.load_active("p1") is None

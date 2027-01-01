@@ -448,6 +448,14 @@ class PrinterDriver:
         when the protocol uses one; None for protocols without slot maps."""
         return None
 
+    def ended_print(self, filename: str, started_at: float | None) -> dict | None:
+        """How a print ended that Spooler did not see end, when the printer itself
+        remembers: {"end_state": "complete" | "cancelled" | "error"} and, when
+        known, "ended_at" (epoch seconds), "print_time_s" and "filament_mm" (what
+        the whole print used). None: not known. Called while a status is being
+        handled, so answer from what is already here."""
+        return None
+
     async def request_status(self) -> bool:
         return False
 

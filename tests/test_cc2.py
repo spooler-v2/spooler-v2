@@ -2175,3 +2175,212 @@ def test_the_end_burst_does_not_make_the_time_left_jump_back_up(printer, duratio
 def test_the_slicer_estimate_still_fills_in_before_the_printer_reports_a_time(printer):
     printer.driver._expected_print_time_s = 3600
     assert _frame(printer, 60, 0) == 3540
+
+
+# ── A print that ended while Spooler was not running ─────────────────────────
+# The printer is idle by then and no longer names the print, but it keeps its own
+# print history (method 1036): task_status 1 is a finished print, 2 a stopped one.
+
+STARTED = 1_798_815_504.8
+IDLE = {"print_status": {"state": "", "filename": "", "print_duration": 1044, "current_layer": 50,
+                         "remaining_time_sec": 0, "total_duration": 1397},
+        "machine_status": {"status": 1, "sub_status": 0, "progress": 100}}
+
+
+def _task(name="g.gcode", status=1, begin=1_798_815_504, end=1_798_816_901):
+    return {"task_name": name, "task_status": status, "begin_time": begin, "end_time": end, "task_id": "t"}
+
+
+async def _spooler_restarts(printer, monkeypatch, seen_mm=500.0):
+    """A print was running when Spooler stopped; now it starts and registers."""
+    import printaccount
+    from printaccount import PrintAccounting
+    printer._last_print_status = None
+    saved = PrintAccounting(current_spool=4, filename="g.gcode", started_at=STARTED)
+    saved.observe(seen_mm, estimated=True)
+    printaccount.save_active("pid1", saved)
+    sent = []
+
+    async def send(cmd, data=None):
+        sent.append((cmd, data))
+        return True
+    monkeypatch.setattr(printer, "send_cmd", send, raising=False)
+    printer.driver._history_wait_until = time.monotonic() + 10      # as connect() sets it
+    await printer.driver._handle_mqtt_message(_FakeMessage(
+        "elegoo/SN123/cli1/register_response", {"client_id": "cli1", "error": "ok"}))
+    return sent
+
+
+async def _answer(printer, method, result):
+    await printer.driver._handle_mqtt_message(_FakeMessage(
+        "elegoo/SN123/cli1/api_response", {"method": method, "result": result}))
+
+
+def _file_details(colors=1):
+    return {"filename": "g.gcode", "total_filament_used": 5.93, "print_time": 1002, "layer": 50,
+            "color_map": [{"color": "#111111", "name": "PETG", "t": i} for i in range(colors)]}
+
+
+@pytest.mark.asyncio
+async def test_a_print_that_finished_while_spooler_was_down_is_recorded_as_finished(printer, monkeypatch):
+    import persistence
+    sent = await _spooler_restarts(printer, monkeypatch)
+    assert 1036 in [cmd for cmd, _ in sent]
+
+    await _answer(printer, 1002, IDLE)
+    assert persistence.load_history() == []          # it asks the printer how it went first
+    await _answer(printer, 1036, {"history_task_list": [_task(), _task("old.gcode", 2, 1_791_024_912, 1_791_045_141)]})
+    assert (1046, {"storage_media": "local", "filename": "g.gcode"}) in sent
+    await _answer(printer, 1046, _file_details())
+
+    [entry] = persistence.load_history()
+    assert (entry["end_state"], entry["completed"]) == ("complete", True)
+    assert entry["filament_g"] == pytest.approx(5.93, abs=0.1)
+    assert entry["print_time_s"] == 1044
+    assert entry["timestamp"] == time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(1_798_816_901))
+
+
+@pytest.mark.asyncio
+async def test_a_print_stopped_while_spooler_was_down_keeps_the_amount_last_seen(printer, monkeypatch):
+    import persistence
+    await _spooler_restarts(printer, monkeypatch)
+    await _answer(printer, 1036, {"history_task_list": [_task(status=2)]})
+    await _answer(printer, 1002, IDLE)
+
+    [entry] = persistence.load_history()
+    assert entry["end_state"] == "cancelled"
+    assert entry["filament_mm"] == 500
+
+
+@pytest.mark.asyncio
+async def test_a_print_in_several_colours_is_finished_but_keeps_the_amount_last_seen(printer, monkeypatch):
+    # Which spool fed the unseen part is not known, so none is charged for it.
+    import persistence
+    await _spooler_restarts(printer, monkeypatch)
+    await _answer(printer, 1036, {"history_task_list": [_task()]})
+    await _answer(printer, 1046, _file_details(colors=2))
+    await _answer(printer, 1002, IDLE)
+
+    [entry] = persistence.load_history()
+    assert entry["end_state"] == "complete"
+    assert entry["filament_mm"] == 500
+
+
+@pytest.mark.asyncio
+async def test_another_print_of_the_same_file_is_not_taken_for_the_one_that_ran(printer, monkeypatch):
+    import persistence
+    await _spooler_restarts(printer, monkeypatch)
+    await _answer(printer, 1036, {"history_task_list": [_task(begin=1_798_700_000, end=1_798_701_000)]})
+    await _answer(printer, 1046, _file_details())
+    await _answer(printer, 1002, IDLE)
+
+    [entry] = persistence.load_history()
+    assert entry["end_state"] == "cancelled"
+    assert entry["filament_mm"] == 500
+
+
+@pytest.mark.asyncio
+async def test_a_printer_that_never_answers_about_its_history_does_not_hold_the_print_back(
+        printer, monkeypatch, cc2_mod):
+    import persistence
+    await _spooler_restarts(printer, monkeypatch)
+    await _answer(printer, 1002, IDLE)
+    assert persistence.load_history() == []
+    monkeypatch.setattr(printer.driver, "_history_wait_until", 0.0)    # the wait is over
+    await _answer(printer, 1002, IDLE)                                 # the next poll
+
+    [entry] = persistence.load_history()
+    assert entry["end_state"] == "cancelled"
+    assert entry["filament_mm"] == 500
+
+
+@pytest.mark.asyncio
+async def test_a_print_still_running_is_resumed_without_waiting_for_the_history(printer, monkeypatch):
+    import persistence
+    await _spooler_restarts(printer, monkeypatch)
+    await _answer(printer, 1002, {
+        "print_status": {"state": "printing", "print_duration": 300, "remaining_time_sec": 700,
+                         "filename": "g.gcode"},
+        "machine_status": {"status": 2, "sub_status": 2075}})
+    assert printer._acct is not None and printer._acct.started_at == STARTED
+    assert persistence.load_history() == []
+
+
+@pytest.mark.asyncio
+async def test_a_print_that_finished_before_the_one_running_now_is_recorded_as_finished(printer, monkeypatch):
+    import persistence
+    await _spooler_restarts(printer, monkeypatch)
+    await _answer(printer, 1036, {"history_task_list": [
+        _task(), _task("next.gcode", 2, 1_798_817_000, 1_798_817_100)]})
+    await _answer(printer, 1002, {
+        "print_status": {"state": "printing", "print_duration": 60, "remaining_time_sec": 700,
+                         "filename": "another.gcode"},
+        "machine_status": {"status": 2, "sub_status": 2075}})
+
+    [entry] = persistence.load_history()
+    assert (entry["filename"], entry["end_state"]) == ("g.gcode", "complete")
+    assert entry["filament_mm"] == 500
+
+
+@pytest.mark.asyncio
+async def test_a_driver_that_fails_to_say_how_a_print_ended_does_not_lose_it(printer, monkeypatch):
+    import persistence
+
+    def broken(filename, started_at):
+        raise ValueError("no")
+    monkeypatch.setattr(printer.driver, "ended_print", broken)
+    await _spooler_restarts(printer, monkeypatch)
+    await _answer(printer, 1036, {"history_task_list": []})
+    await _answer(printer, 1002, IDLE)
+
+    [entry] = persistence.load_history()
+    assert (entry["end_state"], entry["filament_mm"]) == ("cancelled", 500)
+
+
+@pytest.mark.asyncio
+async def test_a_status_from_before_the_registration_does_not_close_the_print(printer, monkeypatch, cc2_mod):
+    # Seen on a real CC2: it sends its status to everyone, also before it has
+    # answered our registration, so before we could ask for its history.
+    import persistence
+
+    class Broker:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def subscribe(self, topic):
+            pass
+
+        async def publish(self, topic, text):
+            pass
+
+        @property
+        def messages(self):
+            async def stream():
+                yield _FakeMessage("elegoo/SN123/api_status", {"method": 6000, "result": IDLE})
+                seen.append(len(persistence.load_history()))
+                yield _FakeMessage("elegoo/SN123/cli1/register_response", {"error": "ok"})
+                yield _FakeMessage("elegoo/SN123/cli1/api_response", {
+                    "method": 1036, "result": {"history_task_list": [_task()]}})
+                yield _FakeMessage("elegoo/SN123/cli1/api_response", {"method": 1046, "result": _file_details()})
+            return stream()
+
+    seen: list[int] = []
+    import printaccount
+    from printaccount import PrintAccounting
+    printer._last_print_status = None
+    saved = PrintAccounting(current_spool=4, filename="g.gcode", started_at=STARTED)
+    saved.observe(500.0, estimated=True)
+    printaccount.save_active("pid1", saved)
+    monkeypatch.setattr(cc2_mod.aiomqtt, "Client", Broker)
+    await printer.driver.connect()
+
+    assert seen == [0]
+    [entry] = persistence.load_history()
+    assert entry["end_state"] == "complete"
+    assert entry["filament_g"] == pytest.approx(5.93, abs=0.1)
