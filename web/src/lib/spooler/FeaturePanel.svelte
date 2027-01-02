@@ -6,6 +6,8 @@
 	import { toast } from 'svelte-sonner';
 	import { ask } from './confirm.svelte';
 	import { live } from './live.svelte';
+	import { BookOpen } from '@lucide/svelte';
+	import { featureGuideUrl } from './feature-guides';
 	import { WARNING_BADGE } from './badges';
 	import type { FeatureInfo as F } from './api-types.js';
 
@@ -42,10 +44,11 @@
 							<div class="flex flex-wrap items-center gap-2">
 								<span class="text-sm font-medium">{f.name}</span>
 								{#if f.risky}<Badge variant="secondary" class={WARNING_BADGE}>Risky</Badge>{/if}
+								<a class="text-muted-foreground hover:text-foreground inline-flex size-6 items-center justify-center rounded-sm" href={featureGuideUrl(f.key)} target="_blank" rel="noopener" aria-label={`Open the guide for ${f.name}`} title="Open the guide"><BookOpen class="size-4" aria-hidden="true" /></a>
 							</div>
 							<div class="text-muted-foreground text-xs">{f.description}</div>
-							{#if f.locked}<div class="mt-1 text-xs text-warning">{f.lock_reason || 'Locked off by server configuration'}</div>
-							{:else if f.missing}<div class="mt-1 text-xs text-warning">{f.enabled ? 'Needs settings on this page first.' : 'Switch on to enter its settings on this page.'}</div>{/if}
+							{#if f.locked}<div class="text-warning mt-1 text-xs">{f.lock_reason || 'Locked off by server configuration'}</div>
+							{:else if f.missing}<div class="text-warning mt-1 text-xs">{f.enabled ? 'Needs settings on this page first.' : 'Switch on to enter its settings on this page.'}</div>{/if}
 						</div>
 						{#key rev[k] ?? 0}
 							<Switch checked={f.enabled} disabled={f.locked} aria-label={f.name} onCheckedChange={(v) => toggle(f, v)} />

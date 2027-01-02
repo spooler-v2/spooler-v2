@@ -33,6 +33,8 @@ describe('the inline feature switch panel', () => {
 		expect(body).toContain('Publish printer status to your own broker.');
 		expect(body).toContain('aria-label="MQTT integration"');
 		expect(body).toMatch(/aria-checked="true"|data-state="checked"/);
+		expect(body).toContain('href="https://spooler-v2.github.io/guide/integrations/#mqtt-and-home-assistant"');
+		expect(body).toContain('aria-label="Open the guide for MQTT integration"');
 	});
 
 	it('marks risky features and leaves ordinary ones unmarked', () => {
